@@ -1,4 +1,5 @@
 #include "util.hpp"
+#include "queue_access.hpp"
 #include "log.hpp"
 #include "bitextractor.hpp"
 #include "bitexception.hpp"
@@ -13,6 +14,36 @@
 
 #pragma warning (disable: 4244)
 #pragma comment(lib, "winhttp.lib")
+
+// yt-dlp uses UTF-8, but an external tool can still write malformed bytes.
+static void sanitize_log_utf8(std::string &text)
+{
+	for(std::size_t i = 0; i < text.size();)
+	{
+		const auto lead = static_cast<unsigned char>(text[i]);
+		if(lead < 0x80) { ++i; continue; }
+
+		std::size_t width = 0;
+		if(lead >= 0xC2 && lead <= 0xDF) width = 2;
+		else if(lead >= 0xE0 && lead <= 0xEF) width = 3;
+		else if(lead >= 0xF0 && lead <= 0xF4) width = 4;
+
+		if(width && width <= text.size() - i)
+		{
+			const auto second = static_cast<unsigned char>(text[i + 1]);
+			// Exclude overlong encodings, UTF-16 surrogates, and values above U+10FFFF.
+			bool valid = !(lead == 0xE0 && second < 0xA0) &&
+				!(lead == 0xED && second > 0x9F) &&
+				!(lead == 0xF0 && second < 0x90) &&
+				!(lead == 0xF4 && second > 0x8F);
+			for(std::size_t n = 1; valid && n < width; ++n)
+				valid = (static_cast<unsigned char>(text[i + n]) & 0xC0) == 0x80;
+			if(valid) { i += width; continue; }
+		}
+
+		text[i++] = '?';
+	}
+}
 
 logger g_log;
 bool g_exiting;
@@ -123,7 +154,7 @@ std::string util::run_piped_process
 	sa.lpSecurityDescriptor = NULL;
 
 	if(!CreatePipe(&hPipeRead, &hPipeWrite, &sa, 0))
-		return ret;
+		return cbprog ? "failed" : ret;
 
 	STARTUPINFOW si {sizeof(STARTUPINFOW)};
 	si.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
@@ -138,7 +169,7 @@ std::string util::run_piped_process
 	{
 		CloseHandle(hPipeWrite);
 		CloseHandle(hPipeRead);
-		return ret;
+		return cbprog ? "failed" : ret;
 	}
 
 	auto killproc = [&] (bool quick)
@@ -173,10 +204,14 @@ std::string util::run_piped_process
 
 	const bool quick {cmd.find(L" -j ") != -1 || cmd.find(L" -J ") != -1};
 	int playlist_complete {1}, playlist_total {0};
+	std::string pending_line;
 	bool procexit {false}, subs {false};
 	while(!procexit)
 	{
-		procexit = WaitForSingleObject(pi.hProcess, 50) == WAIT_OBJECT_0;
+		{
+			queue_access::idle_wait idle;
+			procexit = WaitForSingleObject(pi.hProcess, 50) == WAIT_OBJECT_0;
+		}
 
 		for(;;)
 		{
@@ -188,9 +223,12 @@ std::string util::run_piped_process
 				break;
 
 			if(!dwAvail)
-				break;
-
-			if(!::ReadFile(hPipeRead, buf, std::min(static_cast<DWORD>(sizeof(buf) - 1), dwAvail), &dwRead, NULL) || !dwRead)
+			{
+				if(!procexit || pending_line.empty()) break;
+				buf[0] = '\n';
+				dwRead = 1;
+			}
+			else if(!::ReadFile(hPipeRead, buf, std::min(static_cast<DWORD>(sizeof(buf) - 1), dwAvail), &dwRead, NULL) || !dwRead)
 				break;
 
 			if(working && !(*working))
@@ -203,18 +241,13 @@ std::string util::run_piped_process
 			std::string s;
 			if(cbprog)
 			{
-				if(std::string(buf).find("Writing video subtitles") != -1)
-					subs = true;
-				std::string line, strbuf {buf};
-				if(!nana::is_utf8(strbuf))
-				{
-					std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> u16conv;
-					auto u16str {u16conv.from_bytes(strbuf)};
-					std::wstring wstr(u16str.size(), L'\0');
-					memcpy(&wstr.front(), &u16str.front(), wstr.size() * 2);
-					std::wstring_convert<std::codecvt_utf8<wchar_t>> u8conv;
-					strbuf = u8conv.to_bytes(wstr);
-				}
+				pending_line.append(buf, dwRead);
+				auto end = pending_line.find_last_of("\r\n");
+				if(end == std::string::npos) continue;
+				std::string strbuf = pending_line.substr(0, end + 1), line;
+				pending_line.erase(0, end + 1);
+				sanitize_log_utf8(strbuf);
+				if(strbuf.find("Writing video subtitles") != std::string::npos) subs = true;
 				size_t lnstart {0}, lnend {0};
 				do
 				{
@@ -222,7 +255,7 @@ std::string util::run_piped_process
 					if(lnend != -1)
 					{
 						lnend = strbuf.find_first_of("\r\n", lnstart);
-						if(lnend != 1)
+						if(lnend != std::string::npos)
 							line = strbuf.substr(lnstart, lnend - lnstart);
 						else line = strbuf.substr(lnstart);
 						if(line.size()) 
@@ -258,56 +291,61 @@ std::string util::run_piped_process
 										cbprog(-1, -1, line, 0, 0);
 							}
 						}
-						const bool line_starts_with_download {line.starts_with("[download]")},
-						           playlist_progress {line_starts_with_download && line.find(" Downloading item ") == 10};
-						if(playlist_progress)
+						try
 						{
-							auto pos {line.find(" of ", 28)};
-							if(pos != -1)
+							const bool line_starts_with_download {line.starts_with("[download]")},
+							           playlist_progress {line_starts_with_download && line.find(" Downloading item ") == 10};
+							if(playlist_progress)
 							{
-								playlist_complete = std::stod(line.substr(28, pos - 28));
-								playlist_total = std::stod(line.substr(pos + 4, line.size() - pos - 1));
-							}
-						}
-						auto pos {line.find('%')};
-						if(pos != -1 && line_starts_with_download)
-						{
-							if(subs)
-							{
-								s += line;
-								if(line.find("100%") != -1)
-									subs = false;
-							}
-							else
-							{
-								auto pos2 {line.rfind(' ', pos) + 1};
-								if(pos2 != -1)
+								auto pos {line.find(" of ", 28)};
+								if(pos != -1)
 								{
-									try {
-										auto percent {std::stod(line.substr(pos2, pos - pos2))};
-										line.pop_back();
-										if(*working)
-										{											
-											auto pos {line.find("[download]", pos2)};
-											std::string text {pos == -1 ? line.substr(pos2) : line.substr(pos2, pos-pos2)};
-											cbprog(static_cast<ULONGLONG>(percent * 10), 1000, text, playlist_complete - 1, playlist_total);
-										}
-									} catch(...) {}
+									playlist_complete = std::stod(line.substr(28, pos - 28));
+									playlist_total = std::stod(line.substr(pos + 4, line.size() - pos - 1));
 								}
 							}
+							auto pos {line.find('%')};
+							if(pos != -1 && line_starts_with_download)
+							{
+								if(subs)
+								{
+									s += line;
+									if(line.find("100%") != -1)
+										subs = false;
+								}
+								else
+								{
+									auto pos2 {line.rfind(' ', pos) + 1};
+									if(pos2 != -1)
+									{
+										try {
+											auto percent {std::stod(line.substr(pos2, pos - pos2))};
+											line.pop_back();
+											if(*working)
+											{
+												auto pos {line.find("[download]", pos2)};
+												std::string text {pos == -1 ? line.substr(pos2) : line.substr(pos2, pos-pos2)};
+												cbprog(static_cast<ULONGLONG>(percent * 10), 1000, text, playlist_complete - 1, playlist_total);
+											}
+										} catch(...) {}
+									}
+								}
+							}
+							else if(pos != -1 && line.starts_with("[#") && line[line.size()-2] == ']')
+							{
+								auto paren {line.rfind('(', pos) + 1};
+								auto strpct {line.substr(paren, pos - paren)};
+								auto slash {line.find('/')}, first {line.find(' ')};
+								std::string text {line.substr(first, slash-first) + " of "};
+								text += line.substr(slash + 1, paren - slash - 2) + " ";
+								text += line.substr(paren-1, line.rfind(']') - paren + 1);
+								if(*working)
+									cbprog(static_cast<ULONGLONG>(std::stod(strpct) * 10), 1000, text, playlist_complete - 1, playlist_total);
+							}
+							else s += line;
 						}
-						else if(pos != -1 && line.starts_with("[#") && line[line.size()-2] == ']')
-						{
-							auto paren {line.rfind('(', pos) + 1};
-							auto strpct {line.substr(paren, pos - paren)};
-							auto slash {line.find('/')}, first {line.find(' ')};
-							std::string text {line.substr(first, slash-first) + " of "};
-							text += line.substr(slash + 1, paren - slash - 2) + " ";
-							text += line.substr(paren-1, line.rfind(']') - paren + 1);
-							if(*working)
-								cbprog(static_cast<ULONGLONG>(std::stod(strpct) * 10), 1000, text, playlist_complete - 1, playlist_total);
-						}
-						else s += line;
+						catch(const std::invalid_argument &) { s += line; }
+						catch(const std::out_of_range &) { s += line; }
 					}
 				} while(lnend != -1);
 			}
@@ -337,11 +375,11 @@ std::string util::run_piped_process
 		}
 	}
 
-	if(!quick)
+	if(!quick || cbprog)
 	{
-		DWORD exit_code {0};
-		GetExitCodeProcess(pi.hProcess, &exit_code);
-		if(exit_code == 1 && cbprog)
+		DWORD exit_code {STILL_ACTIVE};
+		const auto got_exit_code {GetExitCodeProcess(pi.hProcess, &exit_code)};
+		if(cbprog && (!procexit || !got_exit_code || exit_code != 0))
 			ret = "failed";
 		if(exit_code == STILL_ACTIVE)
 		{
@@ -637,13 +675,13 @@ void util::set_clipboard_text(HWND hwnd, std::wstring text)
 	{
 		if(EmptyClipboard())
 		{
-			HGLOBAL hmem {GlobalAlloc(GMEM_MOVEABLE, text.size()*2+2)};
+			HGLOBAL hmem {GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t))};
 			if(hmem)
 			{
 				auto ptext {static_cast<wchar_t*>(GlobalLock(hmem))};
 				if(ptext)
 				{
-					wmemcpy(ptext, text.data(), text.size());
+					wmemcpy(ptext, text.c_str(), text.size() + 1);
 					GlobalUnlock(hmem);
 					if(!SetClipboardData(CF_UNICODETEXT, hmem))
 						GlobalFree(hmem);

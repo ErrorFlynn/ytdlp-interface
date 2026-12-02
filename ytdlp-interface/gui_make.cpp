@@ -127,8 +127,9 @@ void GUI::make_form()
 				const auto pos2 {line.find_first_not_of(url_chars, 0)};
 				if(pos2 != -1)
 					line = line.erase(pos2, -1);
-				if(!line.empty()) add_url(line);
+				if(!line.empty()) add_url(line, false, false);
 			}
+			queue_save();
 			if(items_initialized)
 				lbq.auto_draw(true);
 		}
@@ -210,8 +211,7 @@ void GUI::make_form()
 
 		conf.argset = bottoms.current().argset;
 
-		queue_save_data();
-		if(!fn_write_conf() && errno)
+		if(!queue_save_data() && errno)
 		{
 			std::string error {std::strerror(errno)};
 			::widgets::msgbox mbox {*this, "ytdlp-interface - error writing settings file"};
@@ -973,7 +973,8 @@ void GUI::make_message_handlers()
 					}
 					else
 					{
-						if(sel.size() == lbq.at(sel.front().cat).size())
+						if(sel.size() == lbq.at(sel.front().cat).size() &&
+							std::all_of(sel.begin(), sel.end(), [&](const auto &p) { return p.cat == sel.front().cat; }))
 							queue_remove_all(sel.front().cat);
 						else queue_remove_items(sel);
 					}
@@ -1180,7 +1181,7 @@ void GUI::make_message_handlers()
 
 	msg.make_before(WM_SETFOCUS, [&](UINT, WPARAM, LPARAM lparam, LRESULT *)
 	{
-		if(conf.cb_add_on_focus)
+		if(queue_loaded && conf.cb_add_on_focus)
 		{
 			auto text {util::get_clipboard_text()};
 			if((text.starts_with(L"http://") || text.starts_with(L"https://")) && text.find('\n') == -1)
@@ -1219,6 +1220,15 @@ void GUI::make_message_handlers()
 		auto purl {reinterpret_cast<std::wstring*>(url)};
 		auto ptext {reinterpret_cast<qline_t*>(text)};
 		lbq.set_line_text(*purl, *ptext);
+		if((*ptext)[2] == "skip")
+		{
+			auto item {lbq.item_from_value(*purl)};
+			if(item != lbq.empty_item)
+			{
+				item.check(true);
+				item.fgcolor(::widgets::theme::list_check_highlight_fg);
+			}
+		}
 		delete purl;
 		delete ptext;
 		return false;
@@ -1264,9 +1274,21 @@ void GUI::make_message_handlers()
 	});
 
 
+	msg.make_before(WM_QUEUE_FAVICON, [&](UINT, WPARAM url, LPARAM image, LRESULT *)
+	{
+		auto item = lbq.item_from_value(*reinterpret_cast<const std::wstring*>(url));
+		if(item != lbq.empty_item)
+		{
+			item.value<lbqval_t>().pimg = reinterpret_cast<nana::paint::image*>(image);
+			api::refresh_window(lbq);
+		}
+		return false;
+	});
+
 	msg.make_before(WM_LBQ_ITEMBG, [&](UINT, WPARAM url, LPARAM bg, LRESULT *)
 	{
-		lbq.item_from_value(*reinterpret_cast<std::wstring*>(url)).bgcolor(*reinterpret_cast<nana::color*>(bg));
+		auto item = lbq.item_from_value(*reinterpret_cast<std::wstring*>(url));
+		if(item != lbq.empty_item) item.bgcolor(*reinterpret_cast<nana::color*>(bg));
 		return false;
 	});
 

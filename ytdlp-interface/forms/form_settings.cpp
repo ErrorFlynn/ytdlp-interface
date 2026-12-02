@@ -770,7 +770,7 @@ void GUI::fm_settings()
 
 	update_preset_widgets = [&]
 	{
-		cb_save_errors.check(conf.cb_save_errors);
+		cb_save_errors.check(true);
 		cb_clear_done.check(conf.cb_clear_done);
 		cb_add_on_focus.check(conf.cb_add_on_focus);
 		cb_display_custom_filenames.check(conf.cb_display_custom_filenames);
@@ -1081,9 +1081,8 @@ void GUI::fm_settings()
 		lb_presets.auto_draw(true);
 	};
 
-	cb_save_errors.tooltip("When the settings are saved, any incomplete queue items are also saved,\nexcept for those with the "
-		"\"error\" status. This option lets you also save the\nitems with the \"error\" status, which can be useful when a "
-		"download fails\ndue to connection issues, but can be resumed later.");
+	cb_save_errors.enabled(false);
+	cb_save_errors.tooltip("Unfinished downloads are always kept for recovery.");
 
 	cb_premium.tooltip("This option lets you override your video codec preference, in the case when a video\n"
 		"has format 616 available (which has the \"premium\" bitrate). For example, if you're\ndownloading a 1080p video and "
@@ -1323,7 +1322,7 @@ void GUI::fm_settings()
 					}
 
 					const auto text {item.text(3)};
-					if(text != "done" && (text != "error" || text == "error" && conf.cb_save_errors))
+					if(text != "done")
 						qitems.push_back(nana::to_utf8(item.value<lbqval_t>().url));
 				}
 			}

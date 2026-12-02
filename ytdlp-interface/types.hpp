@@ -26,6 +26,7 @@
 #define WM_COLORED_AREA_CLEAR (WM_APP + 0x0010)
 #define WM_PROGEX_CAPTION (WM_APP + 0x0011)
 #define WM_OUTBOX_APPEND (WM_APP + 0x0012)
+#define WM_QUEUE_FAVICON (WM_APP + 0x0014)
 #define WM_PROGEX_VALUE (WM_APP + 0x0013)
 
 using qline_t = std::array<std::string, 8>;

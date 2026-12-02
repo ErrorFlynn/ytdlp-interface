@@ -298,80 +298,77 @@ void GUI::gui_bottom::from_json(const nlohmann::json &j)
 
 	if(j.contains("vidinfo"))
 	{
-		vidinfo = j["vidinfo"];
+		vidinfo = j.at("vidinfo");
 	}
 
 	if(j.contains("playlist_info"))
 	{
-		playlist_info = j["playlist_info"];
+		playlist_info = j.at("playlist_info");
 		if(j.contains("playsel_string"))
 		{
-			playsel_string = to_wstring(j["playsel_string"].get<std::string>());
+			playsel_string = to_wstring(j.at("playsel_string").get<std::string>());
 			apply_playsel_string();
 		}
 		else playlist_selection.assign(playlist_info["entries"].size(), true);
 	}
 	if(j.contains("strfmt"))
 	{
-		strfmt = to_wstring(j["strfmt"].get<std::string>());
-		use_strfmt = j["use_strfmt"];
+		strfmt = to_wstring(j.at("strfmt").get<std::string>());
+		use_strfmt = j.at("use_strfmt");
 	}
 	if(j.contains("fmt1"))
-		fmt1 = to_wstring(j["fmt1"].get<std::string>());
+		fmt1 = to_wstring(j.at("fmt1").get<std::string>());
 	if(j.contains("fmt2"))
-		fmt2 = to_wstring(j["fmt2"].get<std::string>());
+		fmt2 = to_wstring(j.at("fmt2").get<std::string>());
 	if(j.contains("cmdinfo"))
-		cmdinfo = to_wstring(j["cmdinfo"].get<std::string>());
+		cmdinfo = to_wstring(j.at("cmdinfo").get<std::string>());
 	if(j.contains("playlist_vid_cmdinfo"))
-		playlist_vid_cmdinfo = to_wstring(j["playlist_vid_cmdinfo"].get<std::string>());
+		playlist_vid_cmdinfo = to_wstring(j.at("playlist_vid_cmdinfo").get<std::string>());
 	if(j.contains("idx_error"))
-		idx_error = j["idx_error"].get<int>();
+		idx_error = j.at("idx_error").get<int>();
 	if(j.contains("is_yttab"))
-		is_yttab = j["is_yttab"];
+		is_yttab = j.at("is_yttab");
 	if(j.contains("is_ytplaylist"))
-		is_ytplaylist = j["is_ytplaylist"];
+		is_ytplaylist = j.at("is_ytplaylist");
 	if(j.contains("is_gen_playlist"))
-		is_gen_playlist = j["is_gen_playlist"];
+		is_gen_playlist = j.at("is_gen_playlist");
 	if(j.contains("output_buffer"))
-		pgui->outbox.buffer(url, j["output_buffer"].get<std::string>());
+		pgui->outbox.buffer(url, j.at("output_buffer").get<std::string>());
 	if(j.contains("dlcmd"))
-		pgui->outbox.commands[url] = j["dlcmd"].get<std::string>();
+		pgui->outbox.commands[url] = j.at("dlcmd").get<std::string>();
 	if(j.contains("media_title"))
-		media_title = j["media_title"].get<std::string>();
+		media_title = j.at("media_title").get<std::string>();
 	if(j.contains("sub_format"))
-		sub_format = j["sub_format"].get<std::string>();
+		sub_format = j.at("sub_format").get<std::string>();
 	if(j.contains("sub_langs"))
-		sub_langs = j["sub_langs"].get<std::string>();
+		sub_langs = j.at("sub_langs").get<std::string>();
 	if(j.contains("outfile"))
 	{
-		outfile = fs::u8path(j["outfile"].get<std::string>());
-		outpath = conf.outpath = outfile.parent_path();
-		pgui->l_outpath.caption(outpath.u8string());
-		pgui->l_outpath.tooltip("Custom file name:\n<bold>" + outfile.filename().string() +
-			"</>\n(this overrides the output template from the settings)");
+		outfile = fs::u8path(j.at("outfile").get<std::string>());
+		outpath = outfile.parent_path();
 	}
 	if(j.contains("outpath"))
 	{
-		outpath = fs::u8path(j["outpath"].get<std::string>());
-		rate = j["tbrate"].get<std::string>();
-		ratelim_unit = j["com_rate"];
-		cbtime = j["cbtime"];
-		cbsubs = j["cbsubs"];
-		com_chap = j["com_chap"];
-		cbkeyframes = j["cbkeyframes"];
-		cbthumb = j["cbthumb"];
-		cbmp3 = j["cbmp3"];
-		cbargs = j["cbargs"];
-		argset = j["com_args"].get<std::string>();
-		progtext = j["progtext"].get<std::string>();
-		progval = j["progval"];
-		prog_amount = j["prog_amount"];
-		progval_shadow = j["progval_shadow"];
+		outpath = fs::u8path(j.at("outpath").get<std::string>());
+		rate = j.at("tbrate").get<std::string>();
+		ratelim_unit = j.at("com_rate");
+		cbtime = j.at("cbtime");
+		cbsubs = j.at("cbsubs");
+		com_chap = j.at("com_chap");
+		cbkeyframes = j.at("cbkeyframes");
+		cbthumb = j.at("cbthumb");
+		cbmp3 = j.at("cbmp3");
+		cbargs = j.at("cbargs");
+		argset = j.at("com_args").get<std::string>();
+		progtext = j.at("progtext").get<std::string>();
+		progval = j.at("progval");
+		prog_amount = j.at("prog_amount");
+		progval_shadow = j.at("progval_shadow");
 	}
 }
 
 
-void GUI::gui_bottom::to_json(nlohmann::json &j)
+void GUI::gui_bottom::to_json(nlohmann::json &j, bool include_output)
 {
 	using namespace nana;
 	if(!vidinfo.empty())
@@ -401,12 +398,15 @@ void GUI::gui_bottom::to_json(nlohmann::json &j)
 		j["is_ytplaylist"] = true;
 	if(is_gen_playlist)
 		j["is_gen_playlist"] = is_gen_playlist;
-	if(!pgui->outbox.buffer(url).empty())
-		j["output_buffer"] = pgui->outbox.buffer(url);
-	if(pgui->outbox.commands.contains(url))
-		j["dlcmd"] = pgui->outbox.commands[url];
+	if(include_output)
+	{
+		if(!pgui->outbox.buffer(url).empty())
+			j["output_buffer"] = pgui->outbox.buffer(url);
+		if(pgui->outbox.commands.contains(url))
+			j["dlcmd"] = pgui->outbox.commands[url];
+	}
 	if(!outfile.empty())
-		j["outfile"] = outfile.string();
+		j["outfile"] = to_utf8(outfile.wstring());
 	if(!media_title.empty())
 		j["media_title"] = media_title;
 	if(!sub_format.empty())
@@ -414,7 +414,7 @@ void GUI::gui_bottom::to_json(nlohmann::json &j)
 	if(!sub_langs.empty())
 		j["sub_langs"] = sub_langs;
 
-	j["outpath"] = outpath.string();
+	j["outpath"] = to_utf8(outpath.wstring());
 	j["tbrate"] = rate;
 	j["com_rate"] = ratelim_unit;
 	j["cbtime"] = cbtime;
@@ -425,8 +425,8 @@ void GUI::gui_bottom::to_json(nlohmann::json &j)
 	j["cbmp3"] = cbmp3;
 	j["cbargs"] = cbargs;
 	j["com_args"] = argset;
-	j["progtext"] = progtext;
-	j["progval"] = progval;
-	j["prog_amount"] = prog_amount;
-	j["progval_shadow"] = progval_shadow;
+	j["progtext"] = include_output ? progtext : std::string{};
+	j["progval"] = include_output ? progval : 0;
+	j["prog_amount"] = include_output ? prog_amount : 0;
+	j["progval_shadow"] = include_output ? progval_shadow : 0;
 }
