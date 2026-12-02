@@ -3,6 +3,7 @@
 #include "icons.hpp"
 
 #include <regex>
+#include <set>
 #include <codecvt>
 #include <algorithm>
 #include <nana/system/platform.hpp>
@@ -81,11 +82,28 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 			start_suspend_fm = false;
 			fm_suspend();
 		}
-		if(save_queue)
-		{
-			save_queue = false;
+		if(save_queue.exchange(false))
 			queue_save();
-			//queue_save_data(50);
+		if(queue_write_failed && !queue_write_warning_shown)
+		{
+			queue_write_warning_shown = true;
+			tmsg_parent = *this;
+			tmsg_title = "Queue recovery";
+			tmsg_text = "Some queue changes could not be saved.\n\n" + queue_storage::error_message();
+		}
+		if(queue_autostart_pending && !loading_cached_items)
+		{
+			queue_autostart_pending = false;
+			for(size_t cat {0}; cat < lbq.size_categ(); cat++)
+				for(auto item : lbq.at(cat))
+				{
+					const auto status {item.text(3)};
+					if(status == "queued" || status.starts_with("stopped"))
+					{
+						on_btn_dl(item.value<lbqval_t>());
+						return;
+					}
+				}
 		}
 	});
 	tqueue.start();
@@ -124,12 +142,10 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 	t_load_qitem_data.elapse([this]
 	{
 		t_load_qitem_data.stop();
-		if(fs::exists(infopath))
-			fm_loading();
-		else init_qitems();
+		init_qitems();
 
 		if(!conf.url_passed_as_arg.empty())
-			add_url(conf.url_passed_as_arg, false, false);
+			add_url(conf.url_passed_as_arg);
 	});
 	t_load_qitem_data.start();
 
@@ -226,6 +242,13 @@ bool GUI::process_queue_item(std::wstring url)
 		bottom.idx_error = 0;
 		taskbar_overall_progress();
 		auto item {lbq.item_from_value(url)};
+		if(item.text(3) == "done" || item.text(3) == "error")
+		{
+			if(!queue_store().clear_done(nana::to_utf8(url)))
+				queue_write_failed = true;
+			lbq.set_line_text(url, {"", "", "queued", "", "", "", "", ""}, false);
+			queue_save();
+		}
 		if(item.checked())
 		{
 			item.check(false);
@@ -567,11 +590,18 @@ bool GUI::process_queue_item(std::wstring url)
 				+ L" " + strhwnd + L" \\\"" + url + L"\\\"\" ";
 		}
 		fs::path tempfile;
-		if(!bottom.is_ytplaylist && !bottom.is_ytchan && !bottom.is_bcplaylist)
+		std::error_code temp_error;
+		auto tempdir = fs::temp_directory_path(temp_error);
+		wchar_t receipt[MAX_PATH] {};
+		if(!temp_error && GetTempFileNameW(tempdir.c_str(), L"ytd", 0, receipt))
 		{
-			tempfile = fs::temp_directory_path() / std::tmpnam(nullptr);
-			cmd += L"--print-to-file after_move:filepath " + tempfile.wstring();
+			tempfile = receipt;
+			cmd += L"--print-to-file after_move:filepath \"" + tempfile.wstring() + L"\" ";
 		}
+		const bool collection = bottom.is_ytplaylist || bottom.is_ytchan || bottom.is_bcplaylist ||
+			bottom.is_scplaylist || bottom.is_gen_playlist || bottom.is_bcchan || bottom.is_yttab;
+		const auto expected_files = collection ? bottom.playlist_selected() : 1;
+
 		std::wstring cmd2;
 
 		auto wstr {bottom.outpath.wstring()};
@@ -644,7 +674,11 @@ bool GUI::process_queue_item(std::wstring url)
 		if(tbpipe.current() == url)
 			tbpipe.clear();
 
-		bottom.dl_thread = std::thread([&, tempfile, display_cmd, cmd, url]
+		if(bottom.queue_info_ready)
+			queue_save_item(bottom, {item.text(1), item.text(2), "queued", "---",
+				item.text(5), item.text(6), item.text(7), item.text(8)});
+
+		bottom.dl_thread = std::thread([&, tempfile, display_cmd, cmd, url, expected_files, collection]
 		{
 			queue_access::worker access;
 			working = true;
@@ -742,9 +776,7 @@ bool GUI::process_queue_item(std::wstring url)
 						text = "[" + std::to_string(playlist_completed + 1) + " of " + std::to_string(playlist_total) + "]\t" + text;
 					if(current)
 					{
-						thread_local std::string caption;
-						caption = text;
-						PostMessage(hwnd, WM_PROGEX_CAPTION, reinterpret_cast<WPARAM>(&prog), reinterpret_cast<LPARAM>(&caption));
+						SendMessage(hwnd, WM_PROGEX_CAPTION, reinterpret_cast<WPARAM>(&prog), reinterpret_cast<LPARAM>(&text));
 					}
 					bottom.progtext = text;
 				}
@@ -865,39 +897,46 @@ bool GUI::process_queue_item(std::wstring url)
 			bottom.merger_path.clear();
 			bottom.download_path.clear();
 			auto outpath {bottom.outpath};
-			auto res {util::run_piped_process(cmd, &working, cb_append, cb_progress, &graceful_exit, tempfile.filename().string())};
+			const auto res {util::run_piped_process(cmd, &working, cb_append, cb_progress, &graceful_exit, tempfile.filename().string())};
 			bottom.received_procmsg = false;
-			if(!tempfile.empty() && fs::exists(tempfile))
+			std::set<fs::path> outputs;
+			bool paths_valid = true;
+			if(!tempfile.empty())
 			{
-				if(std::ifstream is {tempfile, std::ios::binary | std::ios::ate})
+				std::ifstream input {tempfile, std::ios::binary};
+				std::string line;
+				while(std::getline(input, line))
 				{
-					auto size {is.tellg()};
-					std::string str (size, '\0');
-					is.seekg(0);
-					if(is.read(&str.front(), size))
+					if(!line.empty() && line.back() == '\r') line.pop_back();
+					try
 					{
-						while(str.find_last_of("\r\n") != -1)
-							str.pop_back();
-						bottom.printed_path = fs::u8path(str);
+						auto path = fs::u8path(line);
+						std::error_code ec;
+						if(!fs::is_regular_file(path, ec) || !fs::file_size(path, ec) || ec)
+							paths_valid = false;
+						else outputs.insert(path.lexically_normal());
 					}
+					catch(const fs::filesystem_error &) { paths_valid = false; }
 				}
+				paths_valid = paths_valid && input.eof() && !input.bad();
+				input.close();
 				std::error_code ec;
 				fs::remove(tempfile, ec);
 			}
-			else if((bottom.is_ytplaylist || bottom.is_gen_playlist) && bottom.playlist_info.contains("title") && bottom.playlist_info["title"] != nullptr)
-			{
-				bottom.printed_path = bottom.outpath / bottom.playlist_info["title"].get<std::string>();
-			}
-			else if(bottom.is_bcplaylist)
-			{
-				// todo
-			}
+			if(!outputs.empty())
+				bottom.printed_path = collection ? outputs.begin()->parent_path() : *outputs.begin();
+			const bool verified = working && res != "failed" && paths_valid && expected_files > 0 &&
+				outputs.size() == static_cast<size_t>(expected_files);
+			if(verified && !queue_store().mark_done(nana::to_utf8(url)))
+				queue_write_failed = true;
+			if(working && res != "failed" && !verified)
+				tbpipe.append(url, "\n[GUI] Output files could not be confirmed. Keeping this item in the queue.\n");
 
 			if(working && bottoms.index(url) > 0)
 			{
 				if(bottom.timer_proc.started())
 					bottom.timer_proc.stop();
-				if(res == "failed")
+				if(!verified)
 				{
 					lbq.set_line_text(url, {"", "", "error", "", "", "", "", ""});
 					auto progtext {prog.nana::progress::caption()};
@@ -918,6 +957,7 @@ bool GUI::process_queue_item(std::wstring url)
 					}
 				}
 				else lbq.set_line_text(url, {"", "", "done", " ", "", "", "", ""});
+				save_queue = true;
 
 				taskbar_overall_progress();
 				if(i_taskbar && lbq.item_count() == 1)
@@ -1000,7 +1040,7 @@ bool GUI::process_queue_item(std::wstring url)
 }
 
 
-void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
+void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, bool restoring)
 {
 	using namespace nana;
 
@@ -1015,6 +1055,10 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 		auto &bottom {bottoms.add(url)};
 		if(!refresh)
 		{
+			if(!restoring && !queue_store().reset(to_utf8(url)))
+				queue_write_failed = true;
+			if(saveq)
+				queue_save();
 			if(lbq.selected().empty())
 			{
 				SendMessage(hwnd, WM_LBQ_SELECT, reinterpret_cast<LPARAM>(&url), true);
@@ -1023,18 +1067,21 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 		}
 		else
 		{
+			bottom.queue_info_ready = false;
 			bottom.vidinfo.clear();
 			bottom.playlist_info.clear();
 		}
 
 		bottom.working_info = true;
+		const bool has_data {restoring && queue_store().has_data(to_utf8(url))};
+		if(has_data)
+			++loading_cached_items;
 
-		bottom.info_thread = std::thread([&, url, refresh, saveq]
+		bottom.info_thread = std::thread([&, url, has_data]
 		{
 			queue_access::worker access;
 			total_info_threads++;
 			bottom.info_thread_id = GetCurrentThreadId();
-			const bool has_data {!unfinished_qitems_data.empty() && unfinished_qitems_data.contains(to_utf8(url))};
 
 			while(active_info_threads >= (has_data ? number_of_processors : conf.max_data_threads))
 			{
@@ -1044,6 +1091,8 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 				}
 				if(!bottom.working_info)
 				{
+					if(has_data)
+						--loading_cached_items;
 					total_info_threads--;
 					return;
 				}
@@ -1062,50 +1111,57 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 				favicons[favicon_url].add(favicon_url, cbfn);
 			}
 
+			bool restored {false};
 			if(has_data)
 			{
-				const auto url8 {to_utf8(url)};
-				const auto &j {unfinished_qitems_data[url8]};
-				bottom.from_json(j);
-				auto item {lbq.item_from_value(url)};
-				if(item != lbq.empty_item && item.selected())
-					bottoms.show(url);
-				if(j.contains("columns"))
+				try
 				{
+					const auto j = queue_store().read_data(to_utf8(url));
+					if(!j.contains("vidinfo") && !j.contains("playlist_info"))
+						throw std::invalid_argument {"Missing cached media information"};
+					bottom.from_json(j);
 					auto item {lbq.item_from_value(url)};
-					auto website {j["columns"]["website"].get<std::string>()};
-					std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> u16conv;
-					auto media_title {bottom.media_title};
-					if(conf.cb_display_custom_filenames && !bottom.outfile.empty())
-						media_title = bottom.outfile.filename().string();
-					else if(!is_utf8(media_title))
+					if(item != lbq.empty_item && item.selected())
+						bottoms.show(url);
+					if(j.contains("columns"))
 					{
-						std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> u16conv;
-						auto u16str {u16conv.from_bytes(media_title)};
-						std::wstring wstr(u16str.size(), L'\0');
-						memcpy(&wstr.front(), &u16str.front(), wstr.size() * 2);
-						std::wstring_convert<std::codecvt_utf8<wchar_t>> u8conv;
-						media_title = u8conv.to_bytes(wstr);
+						const auto &columns {j.at("columns")};
+						auto website {columns.value("website", std::string {"---"})};
+						auto media_title {bottom.media_title};
+						if(conf.cb_display_custom_filenames && !bottom.outfile.empty())
+							media_title = to_utf8(bottom.outfile.filename().wstring());
+						else if(!is_utf8(media_title))
+						{
+							std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> u16conv;
+							auto u16str {u16conv.from_bytes(media_title)};
+							std::wstring wstr(u16str.size(), L'\0');
+							memcpy(&wstr.front(), &u16str.front(), wstr.size() * 2);
+							std::wstring_convert<std::codecvt_utf8<wchar_t>> u8conv;
+							media_title = u8conv.to_bytes(wstr);
+						}
+						if(media_title.empty())
+							media_title = columns.value("title", std::string {"!!! failed to restore the media title !!!"});
+						auto status {columns.value("status", std::string {"queued"})};
+						if(status != "skip" && status != "error" && !status.starts_with("stopped"))
+							status = "queued";
+						auto eta {columns.value("eta", std::string {"---"})};
+						auto format {columns.value("format", std::string {"---"})};
+						auto format_note {columns.value("format_note", std::string {"---"})};
+						auto ext {columns.value("ext", std::string {"---"})};
+						auto fsize {columns.value("fsize", std::string {"---"})};
+						lbq.set_line_text(url, {website, media_title, status, eta, format, format_note, ext, fsize}, false);
 					}
-					if(media_title.empty())
-					{
-						if(j["columns"].contains("title"))
-							media_title = j["columns"]["title"].get<std::string>();
-						else media_title = "!!! failed to restore the media title !!!";
-					}
-					auto status {j["columns"]["status"].get<std::string>()};
-					auto format {j["columns"]["format"].get<std::string>()},
-						format_note {j["columns"]["format_note"].get<std::string>()},
-						ext = j["columns"]["ext"].get<std::string>(),
-						fsize = j["columns"]["fsize"].get<std::string>();
-					std::string eta {"---"};
-					if(j["columns"].contains("eta"))
-						eta = j["columns"]["eta"].get<std::string>();
-					lbq.set_line_text(url, {website, media_title, status, eta, format, format_note, ext, fsize}, false);
+					bottom.queue_info_ready = true;
+					restored = true;
 				}
-				unfinished_qitems_data.erase(url8);
+				catch(const std::exception &)
+				{
+					bottom.vidinfo.clear();
+					bottom.playlist_info.clear();
+				}
+				--loading_cached_items;
 			}
-			else if(bottoms.contains(url))
+			if(!restored && bottoms.contains(url))
 			{
 				if(total_info_threads > active_info_threads)
 					lbq.set_item_bg(url, ::widgets::theme::list_check_highlight_bg);
@@ -1298,15 +1354,12 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 									auto strtime {media_info.substr(pos + 30, media_info.rfind('.') - pos - 30)};
 									lbq.set_line_text(url, {"youtube.com", "[live event scheduled to begin in " + strtime + ']', "---", "---", "---", "---", "---"});
 									bottom.vidinfo.clear();
-									if(--active_info_threads == 0)
-										queue_save();
-									if(bottom.working_info && bottom.info_thread.joinable())
-										bottom.info_thread.detach();
+									save_queue = true;
 									lbq.set_item_bg(url, ::widgets::theme::lbbg);
 									total_info_threads--;
 									active_info_threads--;
 									bottom.info_thread_active = false;
-									if(bottom.info_thread.joinable())
+									if(!g_exiting && bottom.working_info && bottom.info_thread.joinable())
 										bottom.info_thread.detach();
 									return;
 								}
@@ -1432,14 +1485,12 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 									vidsel_item.m = nullptr;
 								}
 
-								if(--active_info_threads == 0)
-									queue_save();
-								if(bottom.working_info && bottom.info_thread.joinable())
-									bottom.info_thread.detach();
+								save_queue = true;
 								lbq.set_item_bg(url, ::widgets::theme::lbbg);
 								total_info_threads--;
+								active_info_threads--;
 								bottom.info_thread_active = false;
-								if(bottom.info_thread.joinable())
+								if(!g_exiting && bottom.working_info && bottom.info_thread.joinable())
 									bottom.info_thread.detach();
 								return;
 							}
@@ -1599,12 +1650,12 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 									format_note = bottom.vidinfo["format_note"];
 								if(bottom.vidinfo_contains("ext"))
 									ext = bottom.vidinfo["ext"];
-								if(bottom.vidinfo_contains("filesize"))
+								if(bottom.vidinfo_contains("filesize") && bottom.vidinfo["filesize"].is_number())
 								{
 									auto fsize {bottom.vidinfo["filesize"].get<std::uint64_t>()};
 									filesize = util::int_to_filesize(fsize, false);
 								}
-								else if(bottom.vidinfo_contains("filesize_approx"))
+								else if(bottom.vidinfo_contains("filesize_approx") && bottom.vidinfo["filesize_approx"].is_number())
 								{
 									auto fsize {bottom.vidinfo["filesize_approx"].get<std::uint64_t>()};
 									if(bottom.vidinfo_contains("requested_formats"))
@@ -1636,6 +1687,8 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 
 							if(!g_exiting)
 							{
+								queue_save_item(bottom, {media_website, media_title, "queued", eta, format_id, format_note, ext, filesize});
+								bottom.queue_info_ready = !bottom.vidinfo.empty() || !bottom.playlist_info.empty();
 								lbq.set_line_text(url, {media_website, media_title, "", eta, format_id, format_note, ext, filesize});
 
 								if(bottom.vidinfo_contains("id"))
@@ -1729,7 +1782,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 			}
 			if(--active_info_threads == 0)
 			{
-				if(saveq) save_queue = true;
+				save_queue = true;
 				if(!items_initialized)
 				{
 					if(!g_exiting)
@@ -1746,8 +1799,6 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 				if(item != lbq.empty_item)
 				{
 					lbq.set_item_bg(url, ::widgets::theme::lbbg);
-					if(bottom.working_info && bottom.info_thread.joinable())
-						bottom.info_thread.detach();
 				}
 			}
 			total_info_threads--;

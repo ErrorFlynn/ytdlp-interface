@@ -206,7 +206,6 @@
     <ClCompile Include="forms\form_formats.cpp" />
     <ClCompile Include="forms\form_input.cpp" />
     <ClCompile Include="forms\form_json.cpp" />
-    <ClCompile Include="forms\form_loading.cpp" />
     <ClCompile Include="forms\form_playlist.cpp" />
     <ClCompile Include="forms\form_sections.cpp" />
     <ClCompile Include="forms\form_settings.cpp" />
@@ -238,6 +237,7 @@
     <ClInclude Include="msgbox.hpp" />
     <ClInclude Include="msgbox_icons.hpp" />
     <ClInclude Include="progress_ex.hpp" />
+    <ClInclude Include="queue_storage.hpp" />
     <ClInclude Include="resource.h" />
     <ClInclude Include="subclass.hpp" />
     <ClInclude Include="themed_form.hpp" />

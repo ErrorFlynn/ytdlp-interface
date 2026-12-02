@@ -154,7 +154,7 @@ std::string util::run_piped_process
 	sa.lpSecurityDescriptor = NULL;
 
 	if(!CreatePipe(&hPipeRead, &hPipeWrite, &sa, 0))
-		return ret;
+		return cbprog ? "failed" : ret;
 
 	STARTUPINFOW si {sizeof(STARTUPINFOW)};
 	si.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
@@ -169,7 +169,7 @@ std::string util::run_piped_process
 	{
 		CloseHandle(hPipeWrite);
 		CloseHandle(hPipeRead);
-		return ret;
+		return cbprog ? "failed" : ret;
 	}
 
 	auto killproc = [&] (bool quick)
@@ -375,11 +375,11 @@ std::string util::run_piped_process
 		}
 	}
 
-	if(!quick)
+	if(!quick || cbprog)
 	{
-		DWORD exit_code {0};
-		GetExitCodeProcess(pi.hProcess, &exit_code);
-		if(exit_code == 1 && cbprog)
+		DWORD exit_code {STILL_ACTIVE};
+		const auto got_exit_code {GetExitCodeProcess(pi.hProcess, &exit_code)};
+		if(cbprog && (!procexit || !got_exit_code || exit_code != 0))
 			ret = "failed";
 		if(exit_code == STILL_ACTIVE)
 		{
@@ -675,13 +675,13 @@ void util::set_clipboard_text(HWND hwnd, std::wstring text)
 	{
 		if(EmptyClipboard())
 		{
-			HGLOBAL hmem {GlobalAlloc(GMEM_MOVEABLE, text.size()*2+2)};
+			HGLOBAL hmem {GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t))};
 			if(hmem)
 			{
 				auto ptext {static_cast<wchar_t*>(GlobalLock(hmem))};
 				if(ptext)
 				{
-					wmemcpy(ptext, text.data(), text.size());
+					wmemcpy(ptext, text.c_str(), text.size() + 1);
 					GlobalUnlock(hmem);
 					if(!SetClipboardData(CF_UNICODETEXT, hmem))
 						GlobalFree(hmem);

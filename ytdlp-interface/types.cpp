@@ -827,11 +827,12 @@ void settings_t::from_json(const nlohmann::json &j)
 		max_proc_dur = std::chrono::milliseconds {j["max_proc_dur"].get<int>()};
 		if(!j["unfinished_queue_items"].empty())
 		{
-			auto &cat0 {unfinished_queue_items.emplace_back("", std::vector<std::string>{}).second};
+			const auto cat0 {unfinished_queue_items.size()};
+			unfinished_queue_items.emplace_back("", std::vector<std::string>{});
 			for(auto &el : j["unfinished_queue_items"])
 			{
 				if(el.is_string())
-					cat0.push_back(el);
+					unfinished_queue_items[cat0].second.push_back(el);
 				else if(el.is_object())
 				{
 					auto &cat {unfinished_queue_items.emplace_back(el["name"], std::vector<std::string>{}).second};

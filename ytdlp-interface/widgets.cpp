@@ -434,6 +434,7 @@ nana::listbox::item_proxy Listbox::at(const index_pair &abs_pos)
 	{
 		auto item {empty_item};
 		SendMessage(hwnd_parent, WM_LBQ_IDX2ITEM, reinterpret_cast<WPARAM>(&abs_pos), reinterpret_cast<LPARAM>(&item));
+		return item;
 	}
 	return listbox::at(abs_pos);
 }

@@ -180,7 +180,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 	{
 		nlohmann::json jconf;
 		GUI::conf.to_json(jconf);
-		return (std::ofstream {confpath} << std::setw(4) << jconf).good();
+		if(queue_storage::write_json(confpath, jconf, 4))
+			return true;
+		errno = EIO;
+		return false;
 	};
 
 	gui.events().unload([&]
