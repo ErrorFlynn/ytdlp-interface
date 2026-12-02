@@ -1,4 +1,5 @@
 ﻿#include "gui.hpp"
+#include "queue_access.hpp"
 #include <codecvt>
 #include <nana/gui/filebox.hpp>
 
@@ -57,10 +58,10 @@ void GUI::queue_make_listbox()
 			if(hovered.empty())
 			{
 				lbq_can_drag = false;
-				if(arg.is_left_button() && last_selected)
+				if(arg.is_left_button() && !last_selected.empty())
 				{
 					if(arg.pos.y > dpi_scale(21)) // if below header
-						last_selected = nullptr;
+						last_selected.clear();
 				}
 			}
 			else
@@ -78,7 +79,7 @@ void GUI::queue_make_listbox()
 				if(lbq.selected().size() == 1)
 				{
 					lbq_can_drag = true;
-					if(last_selected && last_selected->value<lbqval_t>() == url)
+					if(last_selected == url)
 					{
 						if(!hovitem.selected())
 							hovitem.select(true);
@@ -91,14 +92,13 @@ void GUI::queue_make_listbox()
 
 	lbq.events().selected([this](const arg_listbox &arg)
 	{
-		static auto item {arg.item};
+		if(clearing_completed) return;
 		auto sel {lbq.selected()};
 		if(arg.item.selected())
 		{
-			if(arg.item.pos() == sel.front())
+			if(!sel.empty() && arg.item.pos() == sel.front())
 			{
-				item = arg.item;
-				last_selected = &item;
+				last_selected = arg.item.value<lbqval_t>().url;
 				const auto &url {arg.item.value<lbqval_t>().url};
 				outbox.current(url);
 				if(url != qurl)
@@ -109,7 +109,7 @@ void GUI::queue_make_listbox()
 				}
 			}
 		}
-		else if(last_selected == nullptr)
+		else if(last_selected.empty())
 			arg.item.select(true);
 	});
 
@@ -122,7 +122,9 @@ void GUI::queue_make_listbox()
 	lbq.events().mouse_move([this](const arg_mouse &arg)
 	{
 		const auto hovered {lbq.cast({arg.pos.x, arg.pos.y})};
-		if(!arg.is_left_button() || !lbq_can_drag || hovered.cat != last_selected->pos().cat) return;
+		if(!arg.is_left_button() || !lbq_can_drag || last_selected.empty()) return;
+		auto anchor = lbq.item_from_value(last_selected);
+		if(anchor == lbq.empty_item || hovered.cat != anchor.pos().cat) return;
 		dragging = true;
 
 		const auto lines {3};
@@ -328,8 +330,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 			const auto is_live {bottom.vidinfo_contains("is_live") && bottom.vidinfo["is_live"] ||
 							   bottom.vidinfo_contains("live_status") && bottom.vidinfo["live_status"] == "is_live"};
 			static std::vector<drawerbase::listbox::item_proxy> stoppable, startable;
-			//static std::vector<std::wstring> completed;
-			static listbox::index_pairs completed;
+			std::vector<std::wstring> completed;
 			stoppable.clear();
 			startable.clear();
 			completed.clear();
@@ -337,8 +338,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 			{
 				const auto text {item.text(3)};
 				if(text == "done")
-					//completed.push_back(item.value<lbqval_t>().url);
-					completed.push_back(item.pos());
+					completed.push_back(item.value<lbqval_t>().url);
 				else if(text.find("stopped") == -1 && text.find("queued") == -1 && text.find("error") == -1 && text.find("skip") == -1)
 					stoppable.push_back(item);
 				else startable.push_back(item);
@@ -534,16 +534,15 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 					taskbar_overall_progress();
 				}).checked(item.checked());
 
-			if(lbq.at(item.pos().cat).size() > 1)
-			{
-				m.append_splitter();
-				if(!completed.empty())
+			const bool multiple_items = lbq.at(item.pos().cat).size() > 1;
+			if(multiple_items || !completed.empty()) m.append_splitter();
+			if(!completed.empty())
+				m.append("Clear completed", [this, completed](menu::item_proxy)
 				{
-					m.append("Clear completed", [&](menu::item_proxy)
-					{
-						queue_remove_items(completed);
-					});
-				}
+					completed_to_clear.insert(completed.begin(), completed.end());
+				});
+			if(multiple_items)
+			{
 				if(!startable.empty())
 				{
 					m.append("Start all", [&](menu::item_proxy)
@@ -817,7 +816,9 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 	}).checked(close_when_finished);
 
 
+	queue_menu_open = true;
 	m.popup_await(lbq, x, y);
+	queue_menu_open = false;
 	vidsel_item.m = nullptr;
 	return url_of_item_to_delete;
 }
@@ -891,6 +892,84 @@ void GUI::queue_remove_all(size_t cat)
 				thr_queue_remove.detach();
 		});
 	}
+}
+
+
+void GUI::clear_completed_items()
+{
+	if(completed_to_clear.empty() || thr_queue_remove.joinable() || thr_menu_start_stop.joinable() || clearing_completed || queue_menu_open)
+		return;
+	std::unique_lock access {queue_access::mutex, std::try_to_lock};
+	if(!access.owns_lock()) return;
+
+	// A worker may still be starting, waiting on yt-dlp, or finishing. Never
+	// join a running thread on the UI thread: it may need to send a UI message.
+	auto running = [](std::thread &thread)
+	{
+		return thread.joinable() && WaitForSingleObject(thread.native_handle(), 0) != WAIT_OBJECT_0;
+	};
+	std::unordered_set<std::wstring> requests;
+	for(auto it = completed_to_clear.begin(); it != completed_to_clear.end();)
+	{
+		const auto item = lbq.item_from_value(*it);
+		if(item != lbq.empty_item && item.text(3) == "done")
+		{
+			auto &bottom = bottoms.at(*it);
+			if(running(bottom.info_thread) || running(bottom.dl_thread))
+			{
+				++it;
+				continue;
+			}
+			requests.insert(*it);
+		}
+		it = completed_to_clear.erase(it);
+	}
+	if(requests.empty()) return;
+	clearing_completed = true;
+	std::wstring survivor;
+	for(size_t cat = 0; cat < lbq.size_categ(); ++cat)
+		for(auto item : lbq.at(cat))
+		{
+			const auto url = item.value<lbqval_t>().url;
+			if(item.text(3) != "done" || !requests.contains(url))
+				if(survivor.empty() || url == qurl) survivor = url;
+		}
+	lbq.auto_draw(false);
+	bottoms.show(survivor);
+	outbox.current(survivor);
+	last_selected.clear();
+	lbq_can_drag = false;
+	for(const auto &url : requests)
+	{
+		auto item = lbq.item_from_value(url);
+		if(item == lbq.empty_item || item.text(3) != "done") continue;
+		auto &bottom = bottoms.at(url);
+		if(bottom.timer_proc.started()) bottom.timer_proc.stop();
+		if(bottom.info_thread.joinable()) bottom.info_thread.join();
+		if(bottom.dl_thread.joinable()) bottom.dl_thread.join();
+		lbq.erase(item);
+		bottoms.erase(url);
+		outbox.erase(url);
+	}
+	for(size_t cat = lbq.size_categ(); cat-- > 0;)
+	{
+		if(cat && !lbq.size_item(cat)) lbq.erase(cat);
+		else
+		{
+			size_t index = 0;
+			for(auto item : lbq.at(cat)) item.text(0, std::to_string(++index));
+		}
+	}
+	clearing_completed = false;
+	if(!survivor.empty())
+	{
+		last_selected = survivor;
+		lbq.item_from_value(survivor).select(true);
+	}
+	taskbar_overall_progress();
+	adjust_lbq_headers();
+	lbq.auto_draw(true);
+	queue_save();
 }
 
 

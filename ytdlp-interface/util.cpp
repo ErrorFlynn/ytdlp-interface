@@ -1,4 +1,5 @@
 #include "util.hpp"
+#include "queue_access.hpp"
 #include "log.hpp"
 #include "bitextractor.hpp"
 #include "bitexception.hpp"
@@ -176,7 +177,10 @@ std::string util::run_piped_process
 	bool procexit {false}, subs {false};
 	while(!procexit)
 	{
-		procexit = WaitForSingleObject(pi.hProcess, 50) == WAIT_OBJECT_0;
+		{
+			queue_access::idle_wait idle;
+			procexit = WaitForSingleObject(pi.hProcess, 50) == WAIT_OBJECT_0;
+		}
 
 		for(;;)
 		{

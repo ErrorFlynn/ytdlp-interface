@@ -1264,9 +1264,21 @@ void GUI::make_message_handlers()
 	});
 
 
+	msg.make_before(WM_QUEUE_FAVICON, [&](UINT, WPARAM url, LPARAM image, LRESULT *)
+	{
+		auto item = lbq.item_from_value(*reinterpret_cast<const std::wstring*>(url));
+		if(item != lbq.empty_item)
+		{
+			item.value<lbqval_t>().pimg = reinterpret_cast<nana::paint::image*>(image);
+			api::refresh_window(lbq);
+		}
+		return false;
+	});
+
 	msg.make_before(WM_LBQ_ITEMBG, [&](UINT, WPARAM url, LPARAM bg, LRESULT *)
 	{
-		lbq.item_from_value(*reinterpret_cast<std::wstring*>(url)).bgcolor(*reinterpret_cast<nana::color*>(bg));
+		auto item = lbq.item_from_value(*reinterpret_cast<std::wstring*>(url));
+		if(item != lbq.empty_item) item.bgcolor(*reinterpret_cast<nana::color*>(bg));
 		return false;
 	});
 
