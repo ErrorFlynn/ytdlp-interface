@@ -14,6 +14,7 @@
 #include "types.hpp"
 #include "msgbox.hpp"
 #include "util.hpp"
+#include "queue_storage.hpp"
 
 #undef min
 #undef max
@@ -35,7 +36,7 @@ public:
 	static nana::internationalization lang;
 	fs::path confpath, infopath;
 	std::function<bool()> fn_write_conf;
-	nlohmann::json unfinished_qitems_data;
+	queue_storage::store queue_store() const { return queue_storage::store {infopath.parent_path() / "unfinished_qitems"}; }
 	bool items_initialized {false};
 
 private:
@@ -45,21 +46,26 @@ private:
 	std::thread::id main_thread_id;
 	std::string inet_error, url_latest_ffmpeg, url_latest_ytdlp, url_latest_deno, url_latest_ytdlp_relnotes, url_latest_deno_relnotes;
 	std::wstring drop_cliptext_temp, lbq_url_to_select, lbq_erase_url_to_select;
-	std::atomic_int active_info_threads {0}, total_info_threads {0};
+	std::atomic_int active_info_threads {0}, total_info_threads {0}, loading_cached_items {0};
+	std::atomic_bool save_queue {false}, queue_write_failed {false};
+	bool queue_loaded {false}, queue_write_warning_shown {false}, queue_autostart_pending {false};
 	std::wstringstream multiple_url_text;
 	long minw {0}, minh {0}; // min frame size
 	unsigned size_latest_ffmpeg {0}, size_latest_ytdlp {0}, size_latest_deno {0}, number_of_processors {4};
 	bool menu_working {false}, thumbthr_working {false}, use_ffmpeg_location {false},
-		autostart_next_item {true}, lbq_can_drag {false}, no_draw_freeze {true}, save_queue {false},
+		autostart_next_item {true}, lbq_can_drag {false}, no_draw_freeze {true},
 		pwr_can_shutdown {false}, pwr_shutdown {false}, pwr_hibernate {false}, pwr_sleep {false}, start_suspend_fm {false}, 
 		close_when_finished {false}, bot_showing {false};
 	std::thread thr_updater, thr_releases, thr_versions, thr_ver_ffmpeg, thr_thumb, thr_menu_start_stop, thr_releases_ffmpeg, thr_releases_ytdlp,
-		thr_qitem_data, thr_queue_remove, thr_ver_deno, thr_releases_deno, thr_updater_deno;
+		thr_queue_remove, thr_ver_deno, thr_releases_deno, thr_updater_deno;
 	CComPtr<ITaskbarList3> i_taskbar;
 	UINT WM_TASKBAR_BUTTON_CREATED {0};
 	const std::string ver_tag {"v2.20.0"}, title {"ytdlp-interface " + ver_tag.substr(0, 5)};
 	const unsigned MINW {900}, MINH {700}; // min client area size
-	nana::drawerbase::listbox::item_proxy *last_selected {nullptr};
+	std::wstring last_selected;
+	std::unordered_set<std::wstring> completed_to_clear;
+	bool clearing_completed {false}, queue_menu_open {false};
+	void clear_completed_items();
 	nana::timer tmsg, tqueue, t_load_qitem_data, t_url_flash;
 	std::string tmsg_title, tmsg_text;
 	nana::window tmsg_parent;
@@ -93,7 +99,7 @@ private:
 			is_ytplaylist {false}, is_ytchan {false}, is_bcplaylist {false}, is_bclink {false}, is_bcchan {false}, is_yttab {false},
 			is_scplaylist {false}, cbtime {false}, cbthumb {false}, cbsubs {false}, cbkeyframes {false}, cbmp3 {false}, cbargs {false};
 
-		std::atomic_bool working {false}, graceful_exit {false}, working_info {true}, started {false};
+		std::atomic_bool working {false}, graceful_exit {false}, working_info {true}, started {false}, queue_info_ready {false};
 		fs::path outpath, outfile, merger_path, download_path, printed_path;
 		nlohmann::json vidinfo, playlist_info;
 		std::vector<bool> playlist_selection;
@@ -113,7 +119,7 @@ private:
 		void apply_playsel_string();
 		bool browse_for_filename();
 		void from_json(const nlohmann::json &j);
-		void to_json(nlohmann::json &j);
+		void to_json(nlohmann::json &j, bool include_output = true);
 		bool is_playlist() const noexcept { return is_gen_playlist || is_ytplaylist || is_bcplaylist || is_scplaylist; }
 		bool is_unknown() const noexcept { return !is_playlist() && !is_ytlink && !is_ytchan && !is_bclink && !is_yttab; }
 	};
@@ -283,7 +289,6 @@ private:
 	void fm_subs();
 	void fm_suspend();
 	void fm_colors(themed_form &parent);
-	void fm_loading(bool saving = false);
 	std::unique_ptr<themed_form> fm_alert(std::string main, std::string sub, bool show = true);
 	std::pair<bool, std::string> input_box(nana::window owner, std::string caption, std::string prompt, std::string init_text = "");
 
@@ -313,7 +318,7 @@ private:
 	bool is_tag_a_new_version(std::string tag_name) { return semver_t {tag_name} > semver_t {ver_tag}; }
 	void show_queue(bool freeze_redraw = true);
 	void show_output();
-	void add_url(std::wstring url, bool refresh = false, bool saveq = true, const size_t cat = 0);
+	void add_url(std::wstring url, bool refresh = false, bool saveq = true, const size_t cat = 0, bool restoring = false);
 	void taskbar_overall_progress();
 	void on_btn_dl(std::wstring url);
 	void queue_remove_item(std::wstring url, bool save = true);
@@ -323,7 +328,8 @@ private:
 	void write_settings() { events().unload.emit({}, *this); }
 	bool ffmpeg_location_in_conf_file();
 	bool queue_save();
-	void queue_save_data(size_t max_qitems_to_process = -1);
+	bool queue_save_data();
+	void queue_save_item(gui_bottom &bottom, const qline_t &columns, bool include_output = false);
 
 	std::unordered_map<std::string, std::pair<std::string, std::string>> sblock_infos
 	{
@@ -360,38 +366,7 @@ private:
 	gui_bottoms &botref() { return bottoms; }
 	unsigned res_options_size() { return com_res_options.size(); }
 
-	void init_qitems()
-	{
-		if(!conf.unfinished_queue_items.empty())
-		{
-			lbq.auto_draw(false);
-			size_t cat {0};
-			for(auto &el : conf.unfinished_queue_items)
-			{
-				if(!el.first.empty())
-				{
-					cat++;
-					lbq.append(el.first).inline_factory(1, nana::pat::make_factory<inline_widget>());
-				}
-				for(auto &url : el.second)
-					add_url(nana::to_wstring(url), false, false, cat);
-			}
-			if(unfinished_qitems_data.empty())
-				lbq.auto_draw(true);
-			adjust_lbq_headers();
-
-			if(conf.cb_queue_autostart)
-			{
-				size_t cat {0};
-				for(; cat < lbq.size_categ(); cat++)
-					if(lbq.size_item(cat)) break;
-				if(cat < lbq.size_categ())
-					on_btn_dl(lbq.at(cat).at(0).value<lbqval_t>());
-			}
-		}
-		else items_initialized = true;
-	}
-
+	void init_qitems();
 
 	std::string argset_without_label(const std::string &text)
 	{
