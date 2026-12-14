@@ -237,6 +237,7 @@
     <ClInclude Include="msgbox.hpp" />
     <ClInclude Include="msgbox_icons.hpp" />
     <ClInclude Include="progress_ex.hpp" />
+    <ClInclude Include="queue_access.hpp" />
     <ClInclude Include="queue_storage.hpp" />
     <ClInclude Include="resource.h" />
     <ClInclude Include="subclass.hpp" />

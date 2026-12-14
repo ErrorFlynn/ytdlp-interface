@@ -445,9 +445,10 @@ void widgets::Listbox::set_line_text(std::wstring url, qline_t text, bool post)
 	if(std::this_thread::get_id() == main_thread_id)
 	{
 		auto item {item_from_value(url)};
+		const auto line_size {text.size()};
 		if(item != empty_item)
 		{
-			for(int n{0}; n<8; n++)
+			for(int n{0}; n<line_size; n++)
 				if(!text[n].empty())
 					item.text(n+1, text[n]);
 		}
@@ -1307,10 +1308,12 @@ void conf_tree::create(nana::window parent, nana::place *place)
 	events().expose([this] { refresh_theme(); });
 	events().selected([this](const nana::arg_treebox &arg)
 	{
-		static auto last_selected_item {arg.item}; // the stupid treebox emits an event both at selection and at deselection with no way to distinguish between the two
-		if(arg.item != last_selected_item)         // because arg.item.selected() returns true in both cases
+		static auto first {true};
+		static auto last_selected_item {arg.item};  // the stupid treebox emits an event both at selection and at deselection with no way to distinguish between the two
+		if(arg.item != last_selected_item || first) // because arg.item.selected() returns true in both cases
 		{
-			last_selected_item = arg.item;         // so there must be a user-defined mechanism to exclude the deselection event
+			last_selected_item = arg.item;          // so there must be a user-defined mechanism to exclude the deselection event
+			first = false;
 			auto field_name {arg.item.value<std::string>().data()};
 			plc->field_display(field_name, true);
 			plc->collocate();
@@ -1615,6 +1618,7 @@ void thumb_label::refresh_theme()
 	fgcolor(theme::overlay_fg);
 }
 
+
 void widgets::Title::create(nana::window parent, std::string_view text)
 {
 	label::create(parent);
@@ -1626,10 +1630,12 @@ void widgets::Title::create(nana::window parent, std::string_view text)
 	events().expose([this] { refresh_theme(); });
 }
 
+
 void widgets::Title::refresh_theme()
 {
 	fgcolor(theme::title_fg);
 }
+
 
 void widgets::panel_ex::create(nana::window parent)
 {
@@ -1695,10 +1701,12 @@ void widgets::panel_ex::create(nana::window parent)
 	});
 }
 
+
 void widgets::panel_ex::div(std::string div_text)
 {
 	plc_view->div(div_text + "<last weight=0>");
 }
+
 
 nana::place::field_reference panel_ex::fake_field_interface::operator<<(nana::window wd)
 {
@@ -1707,4 +1715,63 @@ nana::place::field_reference panel_ex::fake_field_interface::operator<<(nana::wi
 		panel->events().mouse_wheel.emit(arg, panel->actual_handle());
 	});
 	return plc->field(field_name.data()).operator<<(wd);
+}
+
+
+void widgets::Clickable_Text::create(nana::window parent)
+{
+	using namespace nana;
+	label::create(parent);
+	typeface(nana::paint::font_info {"Segoe UI", 9, {400, true, false, false}});
+	text_align(nana::align::right, nana::align_v::center);
+	nana::API::effects_bground(*this, nana::effects::bground_transparent(0), 0);
+	refresh_theme();
+	events().expose([this] { refresh_theme(); });
+	events().mouse_enter([this] { hovered = true; api::refresh_window(*this); });
+	events().mouse_leave([this] { hovered = false; api::refresh_window(*this); });
+
+	drawing {*this}.draw([&](paint::graphics &g)
+	{
+		const auto
+			x {static_cast<int>((g.size().width - caption_size.width) / 2)},
+			y {static_cast<int>((g.size().height - caption_size.height) / 2)};		
+
+		if(hovered)
+		{
+			g.string({x - 2, y - 2}, caption_text, clr_outline);
+			g.string({x - 2, y - 1}, caption_text, clr_outline);
+			g.string({x - 2, y + 1}, caption_text, clr_outline);
+			g.string({x + 2, y - 2}, caption_text, clr_outline);
+			g.string({x + 2, y + 1}, caption_text, clr_outline);
+			g.string({x + 2, y}, caption_text, clr_outline);
+			g.blur({0, 0, g.width(), g.height()}, util::scale(3));
+			g.string({x, y-1}, caption_text, clr_outline);
+			g.string({x-1, y}, caption_text, clr_outline);
+			g.string({x+1, y}, caption_text, clr_outline);
+			g.string({x, y+1}, caption_text, clr_outline);
+			g.string({x, y}, caption_text, theme::fmbg);
+		}
+		else
+		{
+			g.string({x, y}, caption_text, fgcolor());
+		}
+	});
+}
+
+
+void widgets::Clickable_Text::refresh_theme()
+{
+	fgcolor(theme::Text_fg);
+	clr_outline = theme::nimbus;
+	//bgcolor(nana::colors::dark_red);
+}
+
+
+void widgets::Clickable_Text::caption(std::string text)
+{
+	caption_text = text;
+	label::caption(caption_text);
+	caption_size = measure(1337);
+	label::caption("");
+	nana::api::refresh_window(*this);
 }

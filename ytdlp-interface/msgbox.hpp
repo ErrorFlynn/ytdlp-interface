@@ -87,6 +87,18 @@ namespace widgets
 				btn3.events().click([this] {user_choice = IDNO; close(); });
 				plc_bot["btn2"] << btn2;
 				plc_bot["btn3"] << btn3;
+				btn2.focus();
+
+				subclass_before(WM_KEYDOWN, [this](UINT, WPARAM wparam, LPARAM, LRESULT *)
+				{
+					if(wparam == VK_ESCAPE)
+					{
+						btn3.events().click.emit({}, btn3);
+						return false;
+					}
+					return true;
+				});
+
 				break;
 
 			case nana::msgbox::yes_no_cancel:
@@ -100,6 +112,17 @@ namespace widgets
 				plc_bot["btn1"] << btn1;
 				plc_bot["btn2"] << btn2;
 				plc_bot["btn3"] << btn3;
+
+				subclass_before(WM_KEYDOWN, [this](UINT, WPARAM wparam, LPARAM, LRESULT *)
+				{
+					if(wparam == VK_ESCAPE)
+					{
+						btn3.events().click.emit({}, btn3);
+						return false;
+					}
+					return true;
+				});
+
 				break;
 			}
 

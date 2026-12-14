@@ -8,6 +8,7 @@
 #include <WinInet.h>
 #include <TlHelp32.h>
 #include <powrprof.h>
+#include <winternl.h> // NT_SUCCESS macro
 
 #include <iostream>
 #include <codecvt>
@@ -252,10 +253,10 @@ std::string util::run_piped_process
 				do
 				{
 					line.clear();
-					if(lnend != -1)
+					if(lnend != std::string::npos)
 					{
 						lnend = strbuf.find_first_of("\r\n", lnstart);
-						if(lnend != std::string::npos)
+						if(lnend != 1)
 							line = strbuf.substr(lnstart, lnend - lnstart);
 						else line = strbuf.substr(lnstart);
 						if(line.size()) 
@@ -291,18 +292,20 @@ std::string util::run_piped_process
 										cbprog(-1, -1, line, 0, 0);
 							}
 						}
+						const bool line_starts_with_download {line.starts_with("[download]")},
+						           playlist_progress {line_starts_with_download && line.find(" Downloading item ") == 10};
 						try
 						{
 							const bool line_starts_with_download {line.starts_with("[download]")},
-							           playlist_progress {line_starts_with_download && line.find(" Downloading item ") == 10};
+								playlist_progress {line_starts_with_download && line.find(" Downloading item ") == 10};
 							if(playlist_progress)
 							{
-								auto pos {line.find(" of ", 28)};
-								if(pos != -1)
-								{
-									playlist_complete = std::stod(line.substr(28, pos - 28));
-									playlist_total = std::stod(line.substr(pos + 4, line.size() - pos - 1));
-								}
+									auto pos {line.find(" of ", 28)};
+									if(pos != -1)
+									{
+										playlist_complete = std::stod(line.substr(28, pos - 28));
+										playlist_total = std::stod(line.substr(pos + 4, line.size() - pos - 1));
+									}
 							}
 							auto pos {line.find('%')};
 							if(pos != -1 && line_starts_with_download)
@@ -331,21 +334,21 @@ std::string util::run_piped_process
 									}
 								}
 							}
-							else if(pos != -1 && line.starts_with("[#") && line[line.size()-2] == ']')
+							else if(pos != -1 && line.starts_with("[#") && line[line.size() - 2] == ']')
 							{
 								auto paren {line.rfind('(', pos) + 1};
 								auto strpct {line.substr(paren, pos - paren)};
 								auto slash {line.find('/')}, first {line.find(' ')};
-								std::string text {line.substr(first, slash-first) + " of "};
+								std::string text {line.substr(first, slash - first) + " of "};
 								text += line.substr(slash + 1, paren - slash - 2) + " ";
-								text += line.substr(paren-1, line.rfind(']') - paren + 1);
+								text += line.substr(paren - 1, line.rfind(']') - paren + 1);
 								if(*working)
 									cbprog(static_cast<ULONGLONG>(std::stod(strpct) * 10), 1000, text, playlist_complete - 1, playlist_total);
 							}
 							else s += line;
 						}
-						catch(const std::invalid_argument &) { s += line; }
-						catch(const std::out_of_range &) { s += line; }
+							catch(const std::invalid_argument &) { s += line; }
+							catch(const std::out_of_range &) { s += line; }
 					}
 				} while(lnend != -1);
 			}
@@ -824,10 +827,10 @@ BOOL util::pwr_hibernate()
 
 bool util::pwr_can_hibernate()
 {
-	regkey regpwr {HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Control\\Power"};
-	auto hib_enabled {regpwr.get_dword("HibernateEnabled")};
-	if(hib_enabled != -1)
-		return hib_enabled == 1;
+	SYSTEM_POWER_CAPABILITIES spc {};
+	auto status {CallNtPowerInformation(SystemPowerCapabilities, nullptr, 0, &spc, sizeof(spc))};
+	if(NT_SUCCESS(status))
+		return spc.SystemS4 && spc.HiberFilePresent;
 	return false;
 }
 

@@ -425,7 +425,7 @@ void GUI::gui_bottom::to_json(nlohmann::json &j, bool include_output)
 	j["cbmp3"] = cbmp3;
 	j["cbargs"] = cbargs;
 	j["com_args"] = argset;
-	j["progtext"] = include_output ? progtext : std::string{};
+	j["progtext"] = include_output ? progtext : std::string {};
 	j["progval"] = include_output ? progval : 0;
 	j["prog_amount"] = include_output ? prog_amount : 0;
 	j["progval_shadow"] = include_output ? progval_shadow : 0;

@@ -576,6 +576,8 @@ void GUI::fm_formats()
 
 	list.refresh_theme();
 	auto columns_width {list.fit_column_content()};
+	for(auto n {0}; n < list.column_size() && n < conf.fmtlist_col_order.size(); n++)
+		list.move_column(n, conf.fmtlist_col_order[n]);
 	list.auto_draw(true);
 
 	fm.events().unload([&]
@@ -585,6 +587,9 @@ void GUI::fm_formats()
 			thumbthr_working = false;
 			thr_thumb.detach();
 		}
+		conf.fmtlist_col_order.clear();
+		for(auto n {0}; n < list.column_size(); n++)
+			conf.fmtlist_col_order.push_back(list.column_at(n).position(true));
 	});
 
 	fm.theme_callback([&](bool dark)

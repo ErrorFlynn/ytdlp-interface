@@ -469,6 +469,26 @@ namespace widgets
 	};
 
 
+	class Clickable_Text : public nana::label
+	{
+		bool hovered {false}, downward {false};
+		std::string caption_text;
+		nana::size caption_size;
+		nana::color clr_outline;
+
+	public:
+
+		Clickable_Text() : label() {}
+		Clickable_Text(nana::window parent) : label {parent} { create(parent); }
+
+		void create(nana::window parent);
+		void refresh_theme();
+		void caption(std::string text);
+		auto caption() { return caption_text; }
+		auto text_size() { return caption_size + 8; }
+	};
+
+
 	class JSON_Tree : public nana::treebox
 	{
 		using json = nlohmann::json;
@@ -737,6 +757,7 @@ namespace widgets
 		panel_ex(nana::window parent) { create(parent); }
 		void create(nana::window parent);
 		void div(std::string div_text);
+		auto div() { return plc_view->div(); };
 		void collocate() { plc->collocate(); plc_view->collocate(); }
 		auto handle() { return viewport.handle(); }
 		operator nana::window() const { return viewport.handle(); }

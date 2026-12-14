@@ -60,7 +60,7 @@ private:
 		thr_queue_remove, thr_ver_deno, thr_releases_deno, thr_updater_deno;
 	CComPtr<ITaskbarList3> i_taskbar;
 	UINT WM_TASKBAR_BUTTON_CREATED {0};
-	const std::string ver_tag {"v2.20.0"}, title {"ytdlp-interface " + ver_tag.substr(0, 5)};
+	const std::string ver_tag {"v2.21.0"}, title {"ytdlp-interface " + ver_tag.substr(0, 5)};
 	const unsigned MINW {900}, MINH {700}; // min client area size
 	std::wstring last_selected;
 	std::unordered_set<std::wstring> completed_to_clear;
@@ -231,6 +231,7 @@ private:
 	std::wstring qurl;
 	widgets::path_label l_url {queue_panel, &qurl};
 	std::unordered_map<std::string, favicon_t> favicons;
+	widgets::Clickable_Text l_preset {*this};
 
 
 /*** bottom ***/
@@ -260,7 +261,7 @@ private:
 	widgets::path_label l_ytdlp_path, l_ffmpeg_path;
 	widgets::Text l_vertext, l_ytdlp_text, l_ffmpeg_text, l_deno_text;
 	widgets::Button btn_changes, btn_update, btn_update_ytdlp, btn_update_ffmpeg, btn_update_deno;
-	widgets::cbox cb_startup, cb_selfonly, cb_chan_stable, cb_chan_nightly, cb_ffplay;
+	widgets::cbox cb_startup, cb_selfonly, cb_chan_stable, cb_chan_nightly, cb_chan_master, cb_ffplay;
 	nana::radio_group rgp_chan;
 	widgets::Progress prog_updater, prog_updater_misc, prog_updater_deno;
 	widgets::Separator sep1, sep2, sep3;
@@ -279,7 +280,7 @@ private:
 	void updater_update_deno(themed_form &parent);
 	void updater_update_misc(bool ytdlp, fs::path target = "");
 	bool updater_check_paths(bool ffmpeg_only);
-	void fm_settings();
+	void fm_settings(std::string start_page = "");
 	void fm_settings_info(nana::window owner);
 	void fm_changes(nana::window parent);
 	void fm_json(nana::window parent = nullptr, const nlohmann::json *j = nullptr, const std::string key_path_to_expand = "");
@@ -330,6 +331,8 @@ private:
 	bool queue_save();
 	bool queue_save_data();
 	void queue_save_item(gui_bottom &bottom, const qline_t &columns, bool include_output = false);
+	std::string current_preset_name();
+	void sync_widgets_with_preset();
 
 	std::unordered_map<std::string, std::pair<std::string, std::string>> sblock_infos
 	{
@@ -367,6 +370,7 @@ private:
 	unsigned res_options_size() { return com_res_options.size(); }
 
 	void init_qitems();
+
 
 	std::string argset_without_label(const std::string &text)
 	{

@@ -426,7 +426,6 @@ void settings_t::to_jpreset(nlohmann::json &j) const
 	j["pref_acodec"] = pref_acodec;
 	j["argset"] = argset;
 	j["cb_premium"] = cb_premium;
-	j["cb_save_errors"] = cb_save_errors;
 	j["cb_clear_done"] = cb_clear_done;
 	j["cb_add_on_focus"] = cb_add_on_focus;
 	j["com_chap"] = com_chap;
@@ -491,7 +490,6 @@ void settings_t::from_jpreset(const nlohmann::json &j)
 	pref_acodec = j["pref_acodec"];
 	argset = j["argset"];
 	cb_premium = j["cb_premium"];
-	cb_save_errors = j["cb_save_errors"];
 	cb_clear_done = j["cb_clear_done"];
 	cb_add_on_focus = j["cb_add_on_focus"];
 	com_chap = j["com_chap"];
@@ -515,7 +513,7 @@ void settings_t::from_jpreset(const nlohmann::json &j)
 		cookies_path = j.at("cookies_path").get<std::string>();
 	}
 	catch(const nlohmann::json::out_of_range) {}
-	if(jblock.contains("cb_display_custom_filenames"))
+	if(j.contains("cb_display_custom_filenames"))
 		cb_display_custom_filenames = j["cb_display_custom_filenames"];
 }
 
@@ -563,7 +561,6 @@ void settings_t::from_preset(const settings_t &p)
 	pref_acodec = p.pref_acodec;
 	argset = p.argset;
 	cb_premium = p.cb_premium;
-	cb_save_errors = p.cb_save_errors;
 	cb_clear_done = p.cb_clear_done;
 	cb_add_on_focus = p.cb_add_on_focus;
 	com_chap = p.com_chap;
@@ -622,7 +619,6 @@ bool settings_t::equals_preset(const settings_t &p)
 		pref_acodec == p.pref_acodec &&
 		argset == p.argset &&
 		cb_premium == p.cb_premium &&
-		cb_save_errors == p.cb_save_errors &&
 		cb_clear_done == p.cb_clear_done &&
 		cb_add_on_focus == p.cb_add_on_focus &&
 		com_chap == p.com_chap &&
@@ -725,7 +721,8 @@ void settings_t::to_json(nlohmann::json &j) const
 	j["queue_columns"]["website_text"] = col_site_text;
 	j["output_template_bandcamp"] = to_utf8(output_template_bandcamp);
 	j["json_hide_null"] = json_hide_null;
-	j["ytdlp_nightly"] = ytdlp_nightly;
+	//j["ytdlp_nightly"] = ytdlp_nightly; // removed in v2.21
+	j["ytdlp_update_channel"] = ytdlp_update_channel;
 	j["audio_multistreams"] = audio_multistreams;
 	j["cbsnap"] = cbsnap;
 	j["limit_output_buffer"] = limit_output_buffer;
@@ -736,7 +733,7 @@ void settings_t::to_json(nlohmann::json &j) const
 	j["argset"] = argset;
 	j["cb_premium"] = cb_premium;
 	j["cbminw"] = cbminw;
-	j["cb_save_errors"] = cb_save_errors;
+	j["cb_show_preset"] = cb_show_preset;
 	j["cb_ffplay"] = cb_ffplay;
 	j["ffmpeg_path"] = ffmpeg_path;
 	j["cb_clear_done"] = cb_clear_done;
@@ -753,6 +750,8 @@ void settings_t::to_json(nlohmann::json &j) const
 		j["sblock"]["mark"].push_back(i);
 	for(auto i : sblock_remove)
 		j["sblock"]["remove"].push_back(i);
+	for(auto i : fmtlist_col_order)
+		j["fmtlist_col_order"].push_back(i);
 
 	j["sblock"]["cb_mark"] = cb_sblock_mark;
 	j["sblock"]["cb_remove"] = cb_sblock_remove;
@@ -762,6 +761,7 @@ void settings_t::to_json(nlohmann::json &j) const
 	j["cb_cookies"] = cb_cookies;
 	j["cookies_path"] = cookies_path;
 	j["github_token"] = github_token;
+	j["esckey_action"] = esckey_action;
 }
 
 
@@ -895,7 +895,8 @@ void settings_t::from_json(const nlohmann::json &j)
 	{
 		col_site_icon = j["queue_columns"]["website_icon"];
 		col_site_text = j["queue_columns"]["website_text"];
-		ytdlp_nightly = j["ytdlp_nightly"];
+		//ytdlp_nightly = j["ytdlp_nightly"]; // removed in v2.21
+		ytdlp_update_channel = j["ytdlp_nightly"].get<bool>(); // introduced in v2.21
 		audio_multistreams = j["audio_multistreams"];
 	}
 	if(j.contains("sblock")) // v2.4
@@ -932,7 +933,6 @@ void settings_t::from_json(const nlohmann::json &j)
 	{
 		cb_premium = j["cb_premium"];
 		cbminw = j["cbminw"];
-		cb_save_errors = j["cb_save_errors"];
 		cb_ffplay = j["cb_ffplay"];
 	}
 	if(j.contains("ffmpeg_path")) // v2.9
@@ -996,5 +996,22 @@ void settings_t::from_json(const nlohmann::json &j)
 		github_token = j["github_token"].get<std::string>();
 		if(j["queue_columns"].contains("eta"))
 			col_eta = j["queue_columns"]["eta"];
+	}
+	if(j.contains("ytdlp_update_channel")) // v2.21
+	{
+		col_site_icon = j["queue_columns"]["website_icon"];
+		col_site_text = j["queue_columns"]["website_text"];
+		audio_multistreams = j["audio_multistreams"];
+		ytdlp_update_channel = j["ytdlp_update_channel"];
+		if(j.contains("cb_show_preset"))
+			cb_show_preset = j["cb_show_preset"];
+		if(j.contains("esckey_action"))
+			esckey_action = j["esckey_action"];
+		if(j.contains("fmtlist_col_order"))
+		{
+			fmtlist_col_order.clear();
+			for(auto &el : j["fmtlist_col_order"])
+				fmtlist_col_order.push_back(el.get<int>());
+		}
 	}
 }

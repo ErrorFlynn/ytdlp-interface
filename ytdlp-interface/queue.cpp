@@ -41,9 +41,9 @@ void GUI::queue_make_listbox()
 		if(arg.is_left_button())
 		{
 			const auto hovered {lbq.cast(point(arg.pos.x, arg.pos.y))};
-			if(!hovered.empty() && !hovered.is_category())
-			{
-				show_output();
+			if(!hovered.is_category()) // don't show output when a category is double-clicked
+			{                          // (double-clicking a category collapses/expands it)
+				show_output();         // otherwise switch to the output panel regardless of selection
 				lbq_can_drag = false;
 			}
 		}
@@ -412,10 +412,12 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 
 			if(!bottom.outfile.empty())
 			{
-				m.append("Clear custom filename", [&](menu::item_proxy)
+				m.append("Clear custom filename", [&, url](menu::item_proxy)
 				{
 					bottom.outfile.clear();
 					l_outpath.tooltip("");
+					if(bottoms.contains(url) && bottoms.at(url).vidinfo_contains("title"))
+						lbq.item_from_value(url).text(2, bottoms.at(url).vidinfo["title"].get<std::string>());
 				});
 			}
 
@@ -540,30 +542,21 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 			if(!completed.empty())
 				m.append("Clear completed", [this, completed](menu::item_proxy)
 				{
-					completed_to_clear.insert(completed.begin(), completed.end());
-				});
+				completed_to_clear.insert(completed.begin(), completed.end());
+			});
 			if(multiple_items)
 			{
 				if(!startable.empty())
 				{
 					m.append("Start all", [&](menu::item_proxy)
 					{
-						//thr_menu_start_stop = std::thread([&]
-						//{
-							//menu_working = true;
-							autostart_next_item = false;
-							for(auto item : startable)
-							{
-								//if(!menu_working) break;
-								auto url {item.value<lbqval_t>().url};
-								process_queue_item(url);
-							}
-						//});
-						//if(menu_working)
-							//api::refresh_window(btndl);
+						autostart_next_item = false;
+						for(auto item : startable)
+						{
+							auto url {item.value<lbqval_t>().url};
+							process_queue_item(url);
+						}
 						autostart_next_item = true;
-						//if(thr_menu_start_stop.joinable())
-							//thr_menu_start_stop.detach();
 					});
 				}
 				if(!stoppable.empty())
@@ -653,11 +646,13 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 			m.append("Remove selected", [this](menu::item_proxy)
 			{
 				const auto sel {lbq.selected()};
-				if(sel.empty()) return;
-				if(sel.size() == lbq.at(sel.front().cat).size() &&
-					std::all_of(sel.begin(), sel.end(), [&](const auto &p) { return p.cat == sel.front().cat; }))
-					queue_remove_all(sel.front().cat);
-				else queue_remove_items(sel);
+				if(!sel.empty())
+				{
+					if(sel.size() == lbq.at(sel.front().cat).size() &&
+						std::all_of(sel.begin(), sel.end(), [&](const auto &p) { return p.cat == sel.front().cat; }))
+						queue_remove_all(sel.front().cat);
+					else queue_remove_items(sel);
+				}
 			});
 
 			m.append("Refresh selected", [&, sel](menu::item_proxy)
@@ -1000,8 +995,7 @@ void GUI::queue_remove_items(const nana::listbox::index_pairs &items)
 		menu_working = true;
 		bottoms.show(to_wstring(val));
 		qurl = to_wstring(val);
-		l_url.update_caption();
-
+		l_url.update_caption();		
 
 		lbq.auto_draw(false);
 		lbq.force_no_thread_safe_ops(true);
@@ -1201,8 +1195,8 @@ bool GUI::queue_save()
 	}
 	if(!queue_loaded || !fn_write_conf)
 		return true;
-
 	conf.unfinished_queue_items.clear();
+	
 	for(size_t cat {0}; cat < lbq.size_categ(); cat++)
 	{
 		auto icat {lbq.at(cat)};
