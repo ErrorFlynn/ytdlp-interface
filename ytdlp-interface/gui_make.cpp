@@ -993,7 +993,7 @@ void GUI::make_message_handlers()
 				if(bottoms.at(url).started)
 					item.text(3, "processing");
 				else return true;
-				if(conf.cb_lengthyproc && bottoms.contains(url) && !bottoms.at(url).is_playlist())
+				if(conf.cb_lengthyproc && bottoms.contains(url) && !bottoms.at(url).is_playlist() && !bottoms.at(url).is_ytchan && !bottoms.at(url).is_yttab)
 				{
 					auto &bottom {bottoms.at(url)};
 					if(!bottom.received_procmsg)

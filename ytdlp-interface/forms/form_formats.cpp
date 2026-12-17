@@ -563,6 +563,10 @@ void GUI::fm_formats()
 		}
 	}
 
+	const auto number_of_columns {list.column_size()};
+	for(auto n {0}; n < number_of_columns && n < conf.fmtlist_col_order.size(); n++)
+		list.move_column(n, conf.fmtlist_col_order[n]);
+
 	for(int n {1}; n < 11; n++)
 		list.column_at(n).visible(colmask[n]);
 
@@ -575,12 +579,9 @@ void GUI::fm_formats()
 	}
 
 	list.refresh_theme();
-	auto columns_width {list.fit_column_content()};
-	for(auto n {0}; n < list.column_size() && n < conf.fmtlist_col_order.size(); n++)
-		list.move_column(n, conf.fmtlist_col_order[n]);
 	list.auto_draw(true);
 
-	fm.events().unload([&]
+	fm.events().unload([&, number_of_columns]
 	{
 		if(thr_thumb.joinable())
 		{
@@ -588,8 +589,11 @@ void GUI::fm_formats()
 			thr_thumb.detach();
 		}
 		conf.fmtlist_col_order.clear();
-		for(auto n {0}; n < list.column_size(); n++)
+		for(auto n {0}; n < number_of_columns; n++)
+		{
+			list.column_at(n).visible(true);
 			conf.fmtlist_col_order.push_back(list.column_at(n).position(true));
+		}
 	});
 
 	fm.theme_callback([&](bool dark)
@@ -602,6 +606,7 @@ void GUI::fm_formats()
 	if(conf.cbtheme == 2)
 		fm.system_theme(true);
 	else fm.dark_theme(conf.cbtheme == 0);
+	const auto columns_width {list.fit_column_content()};
 	fm.center(std::max((unsigned)util::scale(1000), columns_width + util::scale(41) + 25), util::scale(std::max(429.0 + list.item_count() * 20.5, double(600))), false);
 	api::track_window_size(fm, dpi_scale_size(900, 600), false);
 

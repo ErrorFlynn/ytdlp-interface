@@ -678,6 +678,9 @@ bool GUI::process_queue_item(std::wstring url)
 			queue_save_item(bottom, {item.text(1), item.text(2), "queued", "---",
 				item.text(5), item.text(6), item.text(7), item.text(8)});
 
+		if(bottom.dl_thread.joinable())
+			bottom.dl_thread.detach();
+
 		bottom.dl_thread = std::thread([&, tempfile, display_cmd, cmd, url, expected_files, collection]
 		{
 			queue_access::worker access;
@@ -1417,13 +1420,13 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 						if(!bottom.playlist_info.empty())
 						{
 							std::string tab {bottom.is_bcchan ? "[user page] " : "[whole channel] "};
-							std::vector<std::string> tabs {"videos", "featured", "playlists", "shorts", "streams", "community", "podcasts"};
+							std::vector<std::string> tabs {"videos", "featured", "playlists", "shorts", "streams", "community", "podcasts", "releases"};
 							if(bottom.is_ytchan)
 								for(const auto &t : tabs)
-									if(url.rfind(L"/" + to_wstring(t)) == url.size() - t.size() - 1)
+									if(url.ends_with(L"/" + to_wstring(t)))
 									{
 										tab = "[channel tab] ";
-										if(t == "videos" || t == "shorts" || t == "streams" || t == "podcasts")
+										if(t == "videos" || t == "shorts" || t == "streams" || t == "podcasts" || t == "releases")
 											bottom.is_yttab = true;
 										break;
 									}
@@ -2101,11 +2104,20 @@ void GUI::get_latest_ytdlp(nana::window parent_for_msgbox)
 				for(auto &el : json_ytdlp["assets"])
 				{
 					std::string url {el["browser_download_url"]};
-					if(url.find(fname) != -1)
+					if(url.contains(fname))
 					{
 						url_latest_ytdlp = url;
 						size_latest_ytdlp = el["size"];
 						url_latest_ytdlp_relnotes = json_ytdlp["html_url"];
+						try
+						{
+							std::string date {json_ytdlp["tag_name"]};
+							ver_ytdlp_latest.year = stoi(date.substr(0, 4));
+							ver_ytdlp_latest.month = stoi(date.substr(5, 2));
+							ver_ytdlp_latest.day = stoi(date.substr(8, 2));
+							break;
+						}
+						catch(...) {}
 						std::string date {json_ytdlp["published_at"]};
 						ver_ytdlp_latest.year = stoi(date.substr(0, 4));
 						ver_ytdlp_latest.month = stoi(date.substr(5, 2));
@@ -2388,7 +2400,7 @@ unsigned GUI::start_next_urls(std::wstring current_url)
 
 		if(items_currently_downloading < conf.max_concurrent_downloads && lbq.item_count())
 		{
-			std::vector<drawerbase::listbox::index_pair> preceding_startables;
+			std::vector<index_pair> preceding_startables;
 			auto current_item {lbq.item_from_value(current_url)};
 			auto current_pos {current_item != lbq.empty_item ? current_item.to_display() : index_pair{}};
 			for(size_t cat {0}; cat < lbq.size_categ() && items_currently_downloading < conf.max_concurrent_downloads; cat++)
