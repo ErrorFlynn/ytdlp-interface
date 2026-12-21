@@ -1395,7 +1395,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 					if(bottom.is_ytplaylist)
 						cmd = L" --no-warnings --flat-playlist -J " + cookies + L"\"" + url + L'\"';
 					if(conf.cb_proxy && !conf.proxy.empty())
-						cmd += L" --proxy " + conf.proxy + cmd;
+						cmd = L" --proxy " + conf.proxy + cmd;
 					bottom.cmdinfo = conf.ytdlp_path.filename().wstring() + cmd;
 					media_info = util::run_piped_process(L'\"' + conf.ytdlp_path.wstring() + L'\"' + cmd, &bottom.working_info);
 					if(bottoms.contains(url))
