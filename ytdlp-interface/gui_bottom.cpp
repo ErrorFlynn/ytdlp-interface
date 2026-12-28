@@ -301,7 +301,12 @@ void GUI::gui_bottom::from_json(const nlohmann::json &j)
 		vidinfo = j.at("vidinfo");
 	}
 
-	if(j.contains("playlist_info"))
+	// Older builds could cache a single watch video as channel metadata.
+	if(is_ytlink && !is_ytchan && !is_playlist() && vidinfo.empty() &&
+		j.contains("playlist_info") && j.at("playlist_info").contains("formats") &&
+		!j.at("playlist_info").contains("entries"))
+		vidinfo = j.at("playlist_info");
+	else if(j.contains("playlist_info"))
 	{
 		playlist_info = j.at("playlist_info");
 		if(j.contains("playsel_string"))
