@@ -272,16 +272,32 @@ void GUI::make_form()
 	events().unload([&](const arg_unload &arg)
 	{
 		if(g_exiting) return;
+		if(arg.cancel || queue_exit_prompt || thr_queue_remove.joinable())
+		{
+			arg.cancel = true;
+			return;
+		}
+		// Retry a failed index save before stopping workers. MessageBoxW
+		// pumps messages, so reject a second close while it is open.
+		if(queue_loaded && queue_write_failed && !queue_save())
+		{
+			queue_exit_prompt = true;
+			const auto choice = MessageBoxW(hwnd,
+				L"The queue still could not be saved. Recent changes may be lost.\n\n"
+				L"Exit anyway? Choose No to keep the queue open and copy the URLs.",
+				L"Queue recovery", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
+			queue_exit_prompt = false;
+			if(choice != IDYES || thr_queue_remove.joinable())
+			{
+				arg.cancel = true;
+				return;
+			}
+		}
 		g_exiting = true;
 		for(auto &bottom : bottoms)
 		{
 			bottom.second->working_info = false;
 			bottom.second->working = false;
-		}
-		if(thr_queue_remove.joinable())
-		{
-			arg.cancel = true;
-			return;
 		}
 		RevokeDragDrop(hwnd);
 		conf.zoomed = is_zoomed(true);

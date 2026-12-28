@@ -48,7 +48,7 @@ private:
 	std::wstring drop_cliptext_temp, lbq_url_to_select, lbq_erase_url_to_select;
 	std::atomic_int active_info_threads {0}, total_info_threads {0}, loading_cached_items {0};
 	std::atomic_bool save_queue {false}, queue_write_failed {false};
-	bool queue_loaded {false}, queue_write_warning_shown {false}, queue_autostart_pending {false};
+	bool queue_loaded {false}, queue_write_warning_shown {false}, queue_exit_prompt {false}, queue_autostart_pending {false};
 	std::wstringstream multiple_url_text;
 	long minw {0}, minh {0}; // min frame size
 	unsigned size_latest_ffmpeg {0}, size_latest_ytdlp {0}, size_latest_deno {0}, number_of_processors {4};
