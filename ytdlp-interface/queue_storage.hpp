@@ -1,17 +1,24 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
 #include <mutex>
 #include <cerrno>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#include <winerror.h>
+#endif
 
 #include "json.hpp"
 
@@ -79,25 +86,64 @@ namespace queue_storage
 		return json::from_msgpack(bytes, true, false);
 	}
 
+	// Each store instance is short-lived. Coordinate access to a given file
+	// across workers without blocking the whole queue during a sharing retry.
+	inline std::mutex &file_mutex(const fs::path &path)
+	{
+		static std::array<std::mutex, 64> locks;
+		return locks[fs::hash_value(path) % locks.size()];
+	}
+
+	inline bool file_matches(const fs::path &path, std::string_view bytes)
+	{
+		std::ifstream file {path, std::ios::binary | std::ios::ate};
+		if(!file || file.tellg() != static_cast<std::streamoff>(bytes.size())) return false;
+		file.seekg(0);
+		char buffer[8192];
+		while(!bytes.empty())
+		{
+			const auto count = (std::min)(bytes.size(), sizeof buffer);
+			if(!file.read(buffer, count) || bytes.substr(0, count) != std::string_view(buffer, count))
+				return false;
+			bytes.remove_prefix(count);
+		}
+		return file.peek() == std::char_traits<char>::eof() && file.eof() && !file.bad();
+	}
+
 	inline bool write_json(const fs::path &path, const json &data, int indent = -1, bool item = false)
 	{
+		std::string bytes;
+		try { bytes = item ? dump_item(data) : data.dump(indent > 0 ? indent : -1); }
+		catch(const json::exception &e) { return report(path, e.what()); }
+
+		// Protect both the comparison and the shared .tmp file. The comparison
+		// stream must be closed before trying to replace its destination.
+		std::lock_guard lock {file_mutex(path)};
+		if(file_matches(path, bytes)) return true;
 		auto temporary = path;
 		temporary += ".tmp";
 		std::error_code ec;
 		std::ofstream file {temporary, std::ios::binary | std::ios::trunc};
 		if(!file) return report(temporary, "Opening temporary file, errno " + std::to_string(errno));
-		std::string failure;
-		try
-		{
-			if(item) file << dump_item(data);
-			else file << std::setw(indent > 0 ? indent : 0) << data;
-		}
-		catch(const json::exception &e) { failure = e.what(); }
+		file.write(bytes.data(), bytes.size());
 		file.close();
-		if(failure.empty() && !file) failure = "Writing temporary file, errno " + std::to_string(errno);
-		if(failure.empty())
+		std::string failure;
+		if(!file) failure = "Writing temporary file, errno " + std::to_string(errno);
+		else
 		{
 			fs::rename(temporary, path, ec);
+#ifdef _WIN32
+			// A reader without FILE_SHARE_DELETE can briefly block either side
+			// of the rename. Windows can report access denied for the destination.
+			for(int delay : {20, 40, 80, 160, 320})
+			{
+				if(ec.category() != std::system_category() ||
+					(ec.value() != ERROR_SHARING_VIOLATION && ec.value() != ERROR_LOCK_VIOLATION &&
+					 ec.value() != ERROR_ACCESS_DENIED)) break;
+				std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+				fs::rename(temporary, path, ec);
+			}
+#endif
 			if(!ec) return true;
 			failure = "Replacing file, system error " + std::to_string(ec.value());
 		}
@@ -107,6 +153,7 @@ namespace queue_storage
 
 	inline json read_json(const fs::path &path)
 	{
+		std::lock_guard lock {file_mutex(path)};
 		std::ifstream file {path, std::ios::binary};
 		if(!file) return {};
 		try { return json::parse(file); }
@@ -170,6 +217,7 @@ namespace queue_storage
 		bool clear_done(const std::string &url) const
 		{
 			std::error_code ec;
+			std::lock_guard lock {file_mutex(done_path(url))};
 			fs::remove(done_path(url), ec);
 			return !ec || ec == std::errc::no_such_file_or_directory || report(done_path(url), "Removing completion record, system error " + std::to_string(ec.value()));
 		}
@@ -177,7 +225,11 @@ namespace queue_storage
 		bool reset(const std::string &url) const
 		{
 			std::error_code ec;
-			fs::remove(data_path(url), ec);
+			{
+				const auto path = data_path(url);
+				std::lock_guard lock {file_mutex(path)};
+				fs::remove(path, ec);
+			}
 			if(ec && ec != std::errc::no_such_file_or_directory)
 				return report(data_path(url), "Removing old data, system error " + std::to_string(ec.value()));
 			return clear_done(url);
@@ -195,6 +247,7 @@ namespace queue_storage
 					!keep.contains(record.stem().string()))
 				{
 					std::error_code remove_error;
+					std::lock_guard lock {file_mutex(directory / record)};
 					fs::remove(path, remove_error);
 				}
 			}
