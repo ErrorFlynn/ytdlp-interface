@@ -3,8 +3,9 @@
 #include "icons.hpp"
 
 #include <regex>
+#include <string_view>
 #include <set>
-#include <codecvt>
+#include "queue_text.hpp"
 #include <algorithm>
 #include <nana/system/platform.hpp>
 #include <sys/types.h>
@@ -1134,15 +1135,6 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 						auto media_title {bottom.media_title};
 						if(conf.cb_display_custom_filenames && !bottom.outfile.empty())
 							media_title = to_utf8(bottom.outfile.filename().wstring());
-						else if(!is_utf8(media_title))
-						{
-							std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> u16conv;
-							auto u16str {u16conv.from_bytes(media_title)};
-							std::wstring wstr(u16str.size(), L'\0');
-							memcpy(&wstr.front(), &u16str.front(), wstr.size() * 2);
-							std::wstring_convert<std::codecvt_utf8<wchar_t>> u8conv;
-							media_title = u8conv.to_bytes(wstr);
-						}
 						if(media_title.empty())
 							media_title = columns.value("title", std::string {"!!! failed to restore the media title !!!"});
 						auto status {columns.value("status", std::string {"queued"})};
@@ -1153,7 +1145,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 						auto format_note {columns.value("format_note", std::string {"---"})};
 						auto ext {columns.value("ext", std::string {"---"})};
 						auto fsize {columns.value("fsize", std::string {"---"})};
-						lbq.set_line_text(url, {website, media_title, status, eta, format, format_note, ext, fsize}, false);
+						lbq.set_line_text(url, {website, queue_text::display(media_title), status, eta, format, format_note, ext, fsize}, false);
 					}
 					bottom.queue_info_ready = true;
 					restored = true;
@@ -1433,16 +1425,6 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 							auto media_title {bottom.playlist_info["title"].get<std::string>()};
 							bottom.media_title = media_title;
 
-							if(!is_utf8(media_title))
-							{
-								std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> u16conv;
-								auto u16str {u16conv.from_bytes(media_title)};
-								std::wstring wstr(u16str.size(), L'\0');
-								memcpy(&wstr.front(), &u16str.front(), wstr.size() * 2);
-								std::wstring_convert<std::codecvt_utf8<wchar_t>> u8conv;
-								media_title = u8conv.to_bytes(wstr);
-							}
-
 							if(bottom.is_ytplaylist || bottom.is_gen_playlist)
 							{
 								std::string URL {bottom.playlist_info["entries"][0]["url"]};
@@ -1474,7 +1456,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 							}
 							else
 							{
-								lbq.set_line_text(url, {bottom.is_bcchan ? "bandcamp.com" : "youtube.com", tab + media_title, "", "---", "---", "---", "---", "---"});
+								lbq.set_line_text(url, {bottom.is_bcchan ? "bandcamp.com" : "youtube.com", tab + queue_text::display(media_title), "", "---", "---", "---", "---", "---"});
 								bottom.vidinfo.clear();
 								if(vidsel_item.m && lbq.item_from_value(url).selected())
 								{
@@ -1679,21 +1661,12 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 									show_btnfmt(true);
 							}
 							bottom.media_title = media_title;
-							if(!is_utf8(media_title))
-							{
-								std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> u16conv;
-								auto u16str {u16conv.from_bytes(media_title)};
-								std::wstring wstr(u16str.size(), L'\0');
-								memcpy(&wstr.front(), &u16str.front(), wstr.size() * 2);
-								std::wstring_convert<std::codecvt_utf8<wchar_t>> u8conv;
-								media_title = u8conv.to_bytes(wstr);
-							}
 
 							if(!g_exiting)
 							{
 								queue_save_item(bottom, {media_website, media_title, "queued", eta, format_id, format_note, ext, filesize});
 								bottom.queue_info_ready = !bottom.vidinfo.empty() || !bottom.playlist_info.empty();
-								lbq.set_line_text(url, {media_website, media_title, "", eta, format_id, format_note, ext, filesize});
+								lbq.set_line_text(url, {media_website, queue_text::display(media_title), "", eta, format_id, format_note, ext, filesize});
 
 								if(bottom.vidinfo_contains("id"))
 								{
@@ -2320,11 +2293,16 @@ bool GUI::is_ytlink(std::wstring url)
 
 bool GUI::is_ytchan(std::wstring url)
 {
+	// The watch endpoint also accepts parameters before v (e.g. app=desktop).
+	const auto path = std::wstring_view{url}.substr(0, url.find_first_of(L"?#"));
+	if(path.ends_with(L"youtube.com/watch"))
+		return false;
+
 	if(url.find(L"youtube.com/c/") != -1 || url.find(L"youtube.com/@") != -1 ||
 		url.find(L"youtube.com/channel/") != -1 || url.find(L"youtube.com/user/") != -1)
 		return true;
 	auto pos {url.find(L"youtube.com/")};
-	if(pos != -1 && url.size() > pos + 12 && url.find(L"watch?v=") == -1 && url.find(L"list=") == -1 && url.find(L"/live/") == -1
+	if(pos != -1 && url.size() > pos + 12 && url.find(L"list=") == -1 && url.find(L"/live/") == -1
 		&& url.find(L"music.youtube.com") == -1 && url.find(L"youtube.com/clip/") == -1 && url.find(L"youtube.com/shorts/") == -1)
 		return true;
 	return false;

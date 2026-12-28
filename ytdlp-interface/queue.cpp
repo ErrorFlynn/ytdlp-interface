@@ -1,6 +1,6 @@
 ﻿#include "gui.hpp"
 #include "queue_access.hpp"
-#include <codecvt>
+#include "queue_text.hpp"
 #include <nana/gui/filebox.hpp>
 
 
@@ -1156,7 +1156,7 @@ void GUI::init_qitems()
 			}
 			if(!name.empty() && !cat)
 			{
-				auto category {lbq.append(name)};
+				auto category {lbq.append(queue_text::display(name))};
 				category.inline_factory(1, nana::pat::make_factory<inline_widget>());
 				cat = category.position();
 			}
@@ -1208,7 +1208,7 @@ bool GUI::queue_save()
 				urls.push_back(nana::to_utf8(item.value<lbqval_t>().url));
 		}
 		if(!urls.empty())
-			conf.unfinished_queue_items.emplace_back(icat.text(), std::move(urls));
+			conf.unfinished_queue_items.emplace_back(queue_text::storage(icat.text()), std::move(urls));
 	}
 	if(fn_write_conf())
 		return true;
@@ -1230,7 +1230,7 @@ void GUI::queue_save_item(gui_bottom &bottom, const qline_t &columns, bool inclu
 		const auto &status {columns[2]};
 		const bool idle {status == "skip" || status == "error" || status.starts_with("stopped")};
 		data["columns"] = {
-			{"website", columns[0]}, {"title", columns[1]}, {"status", idle ? status : "queued"},
+			{"website", columns[0]}, {"title", queue_text::storage(columns[1])}, {"status", idle ? status : "queued"},
 			{"eta", idle ? columns[3] : "---"}, {"format", columns[4]},
 			{"format_note", columns[5]}, {"ext", columns[6]}, {"fsize", columns[7]}
 		};
