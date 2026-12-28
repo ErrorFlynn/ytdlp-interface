@@ -1,4 +1,5 @@
 #include "../gui.hpp"
+#include "../queue_text.hpp"
 #include <regex>
 #include <nana/gui/filebox.hpp>
 #include <nana/system/platform.hpp>
@@ -1309,11 +1310,11 @@ void GUI::fm_settings(std::string requested_start_page)
 			auto icat {lbq.at(cat)};
 			if(icat.size())
 			{
-				auto &qitems {conf.unfinished_queue_items.emplace_back(icat.text(), std::vector<std::string>{}).second};
+				auto &qitems {conf.unfinished_queue_items.emplace_back(queue_text::storage(icat.text()), std::vector<std::string>{}).second};
 				for(auto item : icat)
 				{
 					const auto &bottom {bottoms.at(item.value<lbqval_t>().url)};
-					const auto outfile {bottom.outfile.filename().string()};
+					const auto outfile {nana::to_utf8(bottom.outfile.filename().wstring())};
 					if(conf.cb_display_custom_filenames)
 					{
 						if(!bottom.outfile.empty())
@@ -1323,17 +1324,7 @@ void GUI::fm_settings(std::string requested_start_page)
 					{
 						if(item.text(2).size() == outfile.size())
 						{
-							std::string media_title {bottom.media_title};
-							if(!nana::is_utf8(media_title))
-							{
-								std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> u16conv;
-								auto u16str {u16conv.from_bytes(media_title)};
-								std::wstring wstr(u16str.size(), L'\0');
-								memcpy(&wstr.front(), &u16str.front(), wstr.size() * 2);
-								std::wstring_convert<std::codecvt_utf8<wchar_t>> u8conv;
-								media_title = u8conv.to_bytes(wstr);
-							}
-							item.text(2, media_title);
+							item.text(2, queue_text::display(bottom.media_title));
 						}
 					}
 
