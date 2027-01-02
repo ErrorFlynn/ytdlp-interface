@@ -45,6 +45,8 @@ private:
 	fs::path self_path, appdir;
 	std::thread::id main_thread_id;
 	std::string inet_error, url_latest_ffmpeg, url_latest_ytdlp, url_latest_deno, url_latest_ytdlp_relnotes, url_latest_deno_relnotes;
+	std::string digest_latest_ytdlp;
+	bool ytdlp_digest_invalid {false};
 	std::wstring drop_cliptext_temp, lbq_url_to_select, lbq_erase_url_to_select;
 	std::atomic_int active_info_threads {0}, total_info_threads {0}, loading_cached_items {0};
 	std::atomic_bool save_queue {false}, queue_write_failed {false};

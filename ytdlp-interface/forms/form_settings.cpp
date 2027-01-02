@@ -1,5 +1,9 @@
 #include "../gui.hpp"
 #include <regex>
+#include <bcrypt.h>
+#include <format>
+#include <fstream>
+#pragma comment(lib, "bcrypt.lib")
 #include <nana/gui/filebox.hpp>
 #include <nana/system/platform.hpp>
 #include <nana/paint/image_process_selector.hpp>
@@ -1926,7 +1930,7 @@ void GUI::make_updater_page(themed_form &parent)
 				cb_chan_nightly.enabled(true);
 				cb_chan_master.enabled(true);
 			}
-			btn_update_ytdlp.enable(ver_ytdlp_latest != ver_ytdlp);
+			btn_update_ytdlp.enable(!url_latest_ytdlp.empty() && ver_ytdlp_latest != ver_ytdlp);
 			if(!btn_update_ytdlp.enabled())
 				btn_update_ytdlp.tooltip("");
 			updater_t2.stop();
@@ -1972,6 +1976,7 @@ void GUI::make_updater_page(themed_form &parent)
 				cb_chan_master.enabled(false);
 				l_ytdlp_text.error_mode(false);
 				l_ytdlp_text.caption("checking...");
+				btn_update_ytdlp.enabled(false);
 				get_latest_ytdlp(parent);
 				updater_t2.start();
 			}
@@ -2089,9 +2094,9 @@ void GUI::updater_display_version_ytdlp()
 	if(url_latest_ytdlp.empty())
 	{
 		l_ytdlp_text.error_mode(true);
-		l_ytdlp_text.caption("unable to get from GitHub");
-		if(!inet_error.empty())
-			l_ytdlp_text.tooltip(inet_error);
+		l_ytdlp_text.events().click.clear();
+		l_ytdlp_text.caption(ytdlp_digest_invalid ? "Update skipped. No valid SHA-256 checksum." : "unable to get from GitHub");
+		l_ytdlp_text.tooltip(ytdlp_digest_invalid ? "" : inet_error);
 	}
 	else
 	{
@@ -2370,6 +2375,41 @@ void GUI::updater_update_deno(themed_form &parent)
 }
 
 
+static bool verify_ytdlp(const fs::path &file, unsigned size, const std::string &digest)
+{
+	std::ifstream input {file, std::ios::binary | std::ios::ate};
+	if(!input || input.tellg() != size)
+		return false;
+	input.seekg(0);
+
+	BCRYPT_ALG_HANDLE alg {};
+	BCRYPT_HASH_HANDLE hash {};
+	if(BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0)
+		return false;
+
+	// Use the streaming API for Windows 7 compatibility.
+	auto status {BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0)};
+	unsigned char buffer[65536], result[32];
+	while(status >= 0 && input)
+	{
+		input.read(reinterpret_cast<char*>(buffer), sizeof(buffer));
+		if(input.gcount())
+			status = BCryptHashData(hash, buffer, static_cast<ULONG>(input.gcount()), 0);
+	}
+	if(status >= 0)
+		status = BCryptFinishHash(hash, result, sizeof(result), 0);
+	if(hash) BCryptDestroyHash(hash);
+	BCryptCloseAlgorithmProvider(alg, 0);
+	if(status < 0 || !input.eof() || input.bad())
+		return false;
+
+	std::string actual {"sha256:"};
+	for(auto byte : result)
+		actual += std::format("{:02x}", byte);
+	return actual == digest;
+}
+
+
 void GUI::updater_update_misc(bool ytdlp, fs::path target)
 {
 	static fs::path arc_path;
@@ -2394,14 +2434,16 @@ void GUI::updater_update_misc(bool ytdlp, fs::path target)
 			unsigned progval {0};
 			const auto arc_size {ytdlp ? size_latest_ytdlp : size_latest_ffmpeg};
 			const auto arc_url {ytdlp ? url_latest_ytdlp : url_latest_ffmpeg};
-			const auto fname {url_latest_ytdlp.substr(url_latest_ytdlp.rfind('/') + 1)};
+			const auto fname {arc_url.substr(arc_url.rfind('/') + 1)};
+			const auto digest {ytdlp ? digest_latest_ytdlp : std::string {}};
+			wchar_t ytdlp_temp[MAX_PATH] {};
 			prog_updater_misc.amount(arc_size);
 			prog_updater_misc.value(0);
 			auto cb_progress = [&](unsigned prog_chunk)
 			{
 				progval += prog_chunk;
 				auto total {util::int_to_filesize(arc_size, false)},
-					pct {std::to_string(progval / (arc_size / 100)) + '%'};
+					pct {std::to_string(arc_size ? 100ULL * progval / arc_size : 0) + '%'};
 				prog_updater_misc.caption((ytdlp ? fname : arc_path.filename().string()) + "  :  " + pct + " of " + total);
 				prog_updater_misc.value(progval);
 			};
@@ -2410,12 +2452,18 @@ void GUI::updater_update_misc(bool ytdlp, fs::path target)
 			if(ytdlp)
 			{
 				btn_update_ffmpeg.enabled(false);
-				if(fs::exists(fs::temp_directory_path() / fname))
+				if(arc_url.empty() || !arc_size || digest.empty())
+					download_result = "Incomplete yt-dlp release information";
+				else if(!GetTempFileNameW(target.empty() ? L"." : target.c_str(), L"ytd", 0, ytdlp_temp))
+					download_result = "Unable to create temporary yt-dlp file";
+				else
 				{
-					std::error_code ec;
-					fs::remove(fs::temp_directory_path() / fname, ec);
+					download_result = util::dl_inet_res(arc_url, ytdlp_temp, &updater_working, cb_progress);
+					if(download_result.empty() && !verify_ytdlp(ytdlp_temp, arc_size, digest))
+						download_result = "yt-dlp size or SHA-256 verification failed";
+					if(!download_result.empty() || !updater_working)
+						DeleteFileW(ytdlp_temp);
 				}
-				download_result = util::dl_inet_res(arc_url, fs::temp_directory_path() / fname, &updater_working, cb_progress);
 			}
 			else
 			{
@@ -2476,7 +2524,8 @@ void GUI::updater_update_misc(bool ytdlp, fs::path target)
 					else // yt-dlp downloaded
 					{
 						std::error_code ec;
-						fs::rename(fs::temp_directory_path() / fname, target / fname, ec);
+						fs::rename(ytdlp_temp, target / fname, ec);
+						if(ec) DeleteFileW(ytdlp_temp);
 						if(!ec)
 						{
 							conf.ytdlp_path = target / fname;
