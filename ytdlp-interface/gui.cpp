@@ -2058,6 +2058,11 @@ void GUI::get_latest_ytdlp(nana::window parent_for_msgbox)
 {
 	using json = nlohmann::json;
 
+	url_latest_ytdlp.clear();
+	url_latest_ytdlp_relnotes.clear();
+	digest_latest_ytdlp.clear();
+	ytdlp_digest_invalid = false;
+	size_latest_ytdlp = 0;
 	thr_releases_ytdlp = std::thread {[=]
 	{
 		std::string jtext, strtoken {conf.github_token.empty() ? "" : "Authorization: token " + conf.github_token};
@@ -2103,11 +2108,21 @@ void GUI::get_latest_ytdlp(nana::window parent_for_msgbox)
 			{
 				for(auto &el : json_ytdlp["assets"])
 				{
+					if(!el.is_object() || el["name"] != fname || !el["browser_download_url"].is_string() ||
+						!el["size"].is_number_unsigned() || el["size"] == 0 || el["size"] > UINT_MAX)
+						continue;
 					std::string url {el["browser_download_url"]};
-					if(url.contains(fname))
+					if(url.starts_with("https://") && url.ends_with("/" + fname))
 					{
+						const auto digest {el["digest"].get_ptr<const std::string*>()};
+						ytdlp_digest_invalid = !digest || !digest->starts_with("sha256:") || digest->size() != 7 + 64 ||
+							digest->find_first_not_of("0123456789abcdef", 7) != std::string::npos;
+						if(ytdlp_digest_invalid)
+							continue;
+
 						url_latest_ytdlp = url;
 						size_latest_ytdlp = el["size"];
+						digest_latest_ytdlp = *digest;
 						url_latest_ytdlp_relnotes = json_ytdlp["html_url"];
 						try
 						{
