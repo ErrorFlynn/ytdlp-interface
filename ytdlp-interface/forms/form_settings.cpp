@@ -2301,6 +2301,27 @@ void GUI::updater_update_self(themed_form &parent)
 }
 
 
+// Stage next to the destination so replacement is a rename even when TEMP is on another drive.
+static std::error_code install_tool(const fs::path &source, const fs::path &target)
+{
+	auto folder {target.has_parent_path() ? target.parent_path() : fs::path {L"."}};
+	wchar_t staged[MAX_PATH] {};
+	if(!GetTempFileNameW(folder.c_str(), L"ytd", 0, staged))
+		return {static_cast<int>(GetLastError()), std::system_category()};
+
+	std::error_code ec;
+	fs::copy_file(source, staged, fs::copy_options::overwrite_existing, ec);
+	if(!ec)
+		fs::rename(staged, target, ec);
+	if(ec)
+	{
+		std::error_code ignored;
+		fs::remove(staged, ignored);
+	}
+	return ec;
+}
+
+
 void GUI::updater_update_deno(themed_form &parent)
 {
 	if(btn_update_deno.caption() != "Cancel")
@@ -2341,10 +2362,7 @@ void GUI::updater_update_deno(themed_form &parent)
 						if(conf.ytdlp_path.empty())
 							denopath = appdir / "deno.exe";
 						else denopath = conf.ytdlp_path.parent_path() / "deno.exe";
-						if(fs::exists(denopath))
-							fs::remove(denopath);
-						//fs::rename(tempdir / "deno.exe", denopath, ec);
-						fs::copy_file(tempdir / "deno.exe", denopath, ec);
+						ec = install_tool(tempdir / "deno.exe", denopath);
 						if(!ec)
 						{
 							ver_deno = ver_deno_latest;
@@ -2445,9 +2463,7 @@ void GUI::updater_update_misc(bool ytdlp, fs::path target)
 									if(dir_entry.is_regular_file())
 									{
 										auto target_path {target / dir_entry.path().filename()};
-										if(fs::exists(target_path))
-											fs::remove(target_path, ec); // remove existing, otherwise copy operation fails
-										fs::copy_file(dir_entry, target_path, ec);
+										ec = install_tool(dir_entry.path(), target_path);
 										if(ec)
 										{
 											prog_updater_misc.caption("Copy error: " + ec.message());
